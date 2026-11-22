@@ -43,8 +43,10 @@ The key words MUST, MUST NOT, SHOULD, SHOULD NOT and MAY are to be interpreted a
 ```json
 "extensions": {
   "io.github.stafordtituss/amep-evidence": {
-    "revision": "0.2",
+    "revision": "0.3",
     "effectReceipts": true,
+    "callStatements": true,
+    "receiptRecovery": "amep-receipt://{invocation}",
     "keys": "https://tools.example/.well-known/amep-keys.json"
   }
 }
@@ -52,14 +54,16 @@ The key words MUST, MUST NOT, SHOULD, SHOULD NOT and MAY are to be interpreted a
 
 | Field | Type | Meaning |
 |---|---|---|
-| `revision` | string | Revision of this extension. This document defines `"0.2"`. A peer that receives a revision it does not know SHOULD NOT enable the extension. |
+| `revision` | string | Revision of this extension. This document defines `"0.3"`. A peer that receives a revision it does not know SHOULD NOT enable the extension. |
 | `effectReceipts` | boolean | The server returns effect receipts in tool results. |
+| `callStatements` | boolean | The server returns a call statement for every call it receives an invocation identifier for (revision 0.3: MUST be `true`). |
+| `receiptRecovery` | string | URI template under which the server serves each call's evidence through `resources/read` (see [Receipt Recovery](#receipt-recovery)). |
 | `keys` | string (HTTPS URL) | Where the server publishes its key set (see [Key Set](#key-set)). |
 
 **Client settings.** A client advertises the extension in `_meta["io.modelcontextprotocol/clientCapabilities"].extensions` on each request (protocol `2026-07-28` and later) or in the `initialize` request (`2025-11-25` and earlier):
 
 ```json
-"io.github.stafordtituss/amep-evidence": { "revision": "0.2", "wantsReceipts": true }
+"io.github.stafordtituss/amep-evidence": { "revision": "0.3", "wantsReceipts": true }
 ```
 
 A server MUST NOT include receipts unless the client advertised `wantsReceipts: true` for the request. On `2026-07-28` requests, the per-request capabilities are authoritative.
@@ -74,8 +78,11 @@ A client or gateway that has advertised the extension SHOULD include in a `tools
 
 | Key | Value |
 |---|---|
-| `io.github.stafordtituss/amep-invocation-id` | string, at most 256 characters: a unique identifier for this call |
+| `io.github.stafordtituss/amep-invocation-id` | string, at most 256 characters: a unique identifier for this call, containing at least 128 bits of randomness (for example `i-` followed by a UUIDv4) |
+| `io.github.stafordtituss/amep-invocation-digest` | lowercase hex SHA-256 of the JCS form of the signed AMEP invocation for this call, including its proof |
 | `io.github.stafordtituss/amep-mandate-ref` | string: the identifier of the mandate or delegation the call is made under |
+
+The signed invocation SHOULD carry `args_digest`, the SHA-256 of the JCS form of the `arguments` the client sends. Invocation identifiers are deliberately not the JSON-RPC request `id`: that id is chosen per session, reused across sessions, and rewritten by proxies, so it cannot bind evidence to one call.
 
 A server MUST treat these values as correlation identifiers only. It MUST NOT use them for authorization, which comes from the transport's own credentials.
 
@@ -88,7 +95,8 @@ A server that advertised `effectReceipts`, and received a request with `wantsRec
   "io.github.stafordtituss/amep-effect-receipt": {
     "id": "server:tickets.example:e-77",
     "kind": "effect",
-    "invocation": "i-4",
+    "invocation": "i-6f1c2a4e-9b7d-4c1e-8a35-2d4f0b9e7c11",
+    "invocation_digest": "3b8f…",
     "observed_by": "server:tickets.example",
     "assurance": "L3",
     "executed": {
@@ -99,7 +107,19 @@ A server that advertised `effectReceipts`, and received a request with `wantsRec
       "reversible": true,
       "t": 1767225611
     },
-    "proof": { "alg": "Ed25519", "kid": "tickets-observer-1", "sig": "…" }
+    "proof": { "alg": "Ed25519", "kid": "tickets-observer-1", "v": 2, "sig": "…" }
+  },
+  "io.github.stafordtituss/amep-call-statement": {
+    "id": "server:tickets.example:c-78",
+    "kind": "call_statement",
+    "invocation": "i-6f1c2a4e-9b7d-4c1e-8a35-2d4f0b9e7c11",
+    "invocation_digest": "3b8f…",
+    "args_digest": "a91c…",
+    "observed_by": "server:tickets.example",
+    "disposition": "completed",
+    "effect_count": 1,
+    "t": 1767225611,
+    "proof": { "alg": "Ed25519", "kid": "tickets-observer-1", "v": 2, "sig": "…" }
   }
 }
 ```
@@ -109,10 +129,32 @@ Requirements:
 1. The receipt describes what the server **actually executed**, not what was requested.
 2. `invocation` MUST equal the request's `amep-invocation-id`. If the request had none, the server MUST NOT return a receipt.
 3. `effect` MUST be one of `read`, `write_local`, `write_shared`, `external_send`, `destructive` or `financial`. `resource` MUST be a canonical identifier (AMEP Section 6.2). `assurance` is `L3` when the server itself executed the effect.
-4. The receipt MUST be signed with Ed25519 over the RFC 8785 (JCS) canonical form of the receipt without its `proof` member, by a key in the server's key set whose roles include `observer`. Numbers in a receipt MUST be within the I-JSON safe range (RFC 7493), so that every verifier canonicalizes them identically.
-5. A server that executed nothing, for example after a validation error, SHOULD NOT return a receipt.
-6. A server that executed more than one effect for one call MAY return an array of receipts under the same key.
-7. The extension never changes a result's `content` or `structuredContent`.
+4. The receipt MUST be signed with Ed25519 by a key in the server's key set whose roles include `observer`, using an AMEP version-2 proof: the signature covers `"AMEP-v0.3" 0x00 kind 0x00` followed by the RFC 8785 (JCS) canonical form of the receipt without its `proof` member. The domain separation means a signature the same key made for anything else can never be presented as a receipt.
+5. Numbers in a receipt MUST be within the I-JSON safe range (RFC 7493), member names MUST be unique, and identifiers MUST be in Unicode NFC, so that every verifier parses and canonicalizes the receipt identically. Amounts and other quantities MUST be decimal **strings** (AMEP Section 5.9.2).
+6. A server that executes a `financial` effect MUST include `value` in the executed body: `{"amount": "<decimal string>", "unit": "iso4217:<code>" | "caip19:<asset id>"}`, the total debited including fees. Other quantities (records read, messages sent) MAY use the same member. Mandates can then cap amounts per call and per period (AMEP Section 7.6); the semantics live in AMEP, so this extension stays a carrier.
+7. When the request carried an `amep-invocation-digest`, each receipt MUST carry it as `invocation_digest`.
+8. A server that executed nothing returns no receipt; its call statement says `not_executed` instead.
+9. A server that executed more than one effect for one call MAY return an array of receipts under the same key.
+10. The extension never changes a result's `content` or `structuredContent`.
+
+### Result Metadata: the Call Statement
+
+For every `tools/call` with an invocation identifier from a client that asked for receipts, the server MUST also return a call statement (AMEP Section 5.14) under `io.github.stafordtituss/amep-call-statement`, signed as in requirement 4:
+
+| Field | Meaning |
+|---|---|
+| `disposition` | `completed`, `not_executed` (nothing was executed, for example after a validation error), or `failed_after_effects` |
+| `effect_count` | the number of receipts the server issued for this call |
+| `invocation_digest` | the request's `amep-invocation-digest`, echoed |
+| `args_digest` | SHA-256 of the JCS form of the `arguments` the server received |
+
+The statement makes "no receipt" unambiguous. A no-op is provably harmless. A receipt that was promised but did not arrive is detectable. A receipt that contradicts `not_executed` is equivocation. And when the server's `args_digest` differs from the one in the signed invocation, something between the client and the server changed the call.
+
+**Minting.** Receipts and statements MUST be produced on the execution path, by the code that performs the effect, before the result is returned. A receipt reconstructed afterwards from logs attests to the logging pipeline, not to the effect, and MUST NOT claim an assurance above `L1`.
+
+### Receipt Recovery
+
+A server MUST persist each call's statement and receipts before returning the result (write-ahead), for a retention period it documents, and SHOULD serve them through the existing `resources/read` method at the URI it advertised in `receiptRecovery`, with `{invocation}` replaced by the URL-encoded invocation identifier. The resource body is `{"call_statement": {...}, "receipts": [...]}` as JSON. A client whose response was lost after the tool ran reads it there. The server MUST NOT list these resources. Invocation identifiers are unguessable, and the evidence carries identifiers, not payloads. No new protocol method is needed.
 
 ### Key Set
 
@@ -136,7 +178,7 @@ A client MUST fetch the key set over HTTPS. It MUST ignore keys that are revoked
 
 ### Client Handling
 
-1. A client MUST NOT treat a receipt as evidence unless its signature verifies against the server's key set and its `invocation` matches the call.
+1. A client MUST NOT treat a receipt or statement as evidence unless its signature verifies against the server's key set (under AMEP's exact Ed25519 acceptance rule) and its `invocation` and `invocation_digest` match the call.
 2. A client or gateway SHOULD store verified receipts with its own record of the call, so that a verifier can later evaluate the call against the user's delegated authority.
 3. A client that cannot verify a receipt, for example because the key set is unreachable, MUST NOT treat it as evidence, and SHOULD record that verification failed.
 4. Clients SHOULD NOT place receipts in the model's context. Receipts are audit data, not tool output.
@@ -180,11 +222,13 @@ No backward-compatibility concerns. The extension is opt-in on both sides, adds 
 - **Key compromise.** A stolen `observer` key could forge receipts for that server. Servers should keep observer keys separate from TLS and OAuth keys, rotate them, and mark revoked keys in their key set.
 - **Untrusted content.** Receipts, like all tool results, are untrusted input and should be kept out of the model's context.
 - **Privacy.** Receipts reveal which resources a user's agent touched. They carry canonical identifiers and data-class labels, not payloads. Servers should avoid personal data in resource identifiers, and stored receipts should be handled as sensitive audit data.
-- **Replay.** A receipt binds to one invocation identifier and time. Verifiers reject a receipt whose invocation is not in the evidence they evaluate.
+- **Replay and substitution.** A receipt binds to one signed invocation through `invocation_digest`, not only to an identifier, so a genuine receipt cannot be presented as evidence for another call. Verifiers reject a receipt whose invocation is not in the evidence they evaluate.
+- **Tampering in transit.** `args_digest` in the signed invocation and in the server's statement exposes any hop that changes a call's arguments. Gateways that rewrite requests deliberately (for example, guardrails) should sign their own record of the rewrite.
+- **Hash versus signature.** Recomputing a digest shows that bytes match a published hash, but whoever serves both can replace both. Receipts are signed by a role-bound key, and AMEP verifiers recompute the canonical form themselves rather than trusting served bytes. A "verify by hand" recipe using only standard tools (an RFC 8785 canonicalizer, `sha256sum`, `openssl pkeyutl -verify`) will be published with the specification.
 
 ## Reference Implementation
 
-- **TypeScript SDK (v2.4.0):** a server half that advertises the extension and signs receipts for the effects each tool records, and a client/gateway half that opts in, discovers support before calling tools, fetches and filters the key set, verifies receipts and evaluates the evidence. 24 integration tests run real MCP sessions on both protocol eras (`initialize` and `2026-07-28` with `server/discover` and per-request capabilities), over in-memory, HTTP and stdio transports, and cross-check verdicts against the Python verifier: https://github.com/stafordtituss/amep/tree/main/prototypes/mcp-amep-evidence-ts. A follow-up PR adds it to `packages/`, ported to the `{ id, setup(ctx) }` extension API (typescript-sdk#2820) once released: `ctx.capability(...)` for advertisement and `ctx.use('tools/call', ...)` to attach receipts without wrapping each tool.
+- **TypeScript SDK (v2.4.0):** a server half that advertises the extension and signs receipts for the effects each tool records, and a client/gateway half that opts in, discovers support before calling tools, fetches and filters the key set, verifies receipts and evaluates the evidence. 34 integration tests run real MCP sessions on both protocol eras (`initialize` and `2026-07-28` with `server/discover` and per-request capabilities), over in-memory, HTTP and stdio transports, and cross-check verdicts against the Python verifier, including rewritten arguments, replayed receipts and a lost response recovered through `resources/read`: https://github.com/stafordtituss/amep/tree/main/prototypes/mcp-amep-evidence-ts. The 2.4.0 version digests the arguments a tool handler receives after schema validation; the port to #2820's `tools/call` middleware will digest the raw request. A follow-up PR adds it to `packages/`, ported to the `{ id, setup(ctx) }` extension API (typescript-sdk#2820) once released: `ctx.capability(...)` for advertisement and `ctx.use('tools/call', ...)` to attach receipts without wrapping each tool.
 - **Python SDK:** a prototype on the official MCP Python SDK's extension interface: https://github.com/stafordtituss/amep/tree/main/prototypes/mcp-amep-evidence
 - **Evidence format and verifiers:** https://github.com/stafordtituss/amep, published as `amep-protocol` (PyPI) and `@stafordtituss/amep` (npm), with an IETF Internet-Draft (draft-stafordtituss-agentic-mandate-evidence). Both reference verifiers are by the same author; independent implementations are welcome.
 
@@ -195,10 +239,13 @@ No backward-compatibility concerns. The extension is opt-in on both sides, adds 
   - support discovery and filtering of servers that sign receipts;
   - clarify partial adoption across servers;
   - consider regulated industries (financial services, manufacturing) as early adopters.
+- Review on this PR (revision 0.3 incorporates both):
+  - @vendrell46 (payments) showed that, without an approval, nothing in the evidence bounded an amount: a payment of 840000.00 EUR came out `preserved`. AMEP now defines exact-decimal `value` and per-call and per-period `limits`, and this extension requires `value` on financial effects. vendrell46 offered must-reject payment vectors in the suite's format.
+  - @zambodotdev asked for outcome states around the receipt, binding to the call and its arguments, and minting on the execution path. These led to the call statement, `invocation_digest`, `args_digest`, receipt recovery and the minting rule.
 
 ## Open Questions
 
 1. Should Server Cards or the registry `server.json` carry the extension settings, so clients can filter servers before connecting?
-2. Should multiple receipts per call stay in this revision, or be deferred?
+2. Should multiple receipts per call stay in this revision, or be deferred? (The call statement's `effect_count` now makes them checkable.)
 3. Should a later revision let a server link each tool to a published effect mapping (which action, resource and effect class a tool produces), so clients can detect tool-definition changes?
 4. Review from the Security Interest Group, whose charter includes "tamper-evident records of what a tool call did and under what authority", would be welcome before this moves beyond Draft.

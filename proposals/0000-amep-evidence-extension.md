@@ -3,7 +3,7 @@
 - **Status**: Draft
 - **Type**: Extensions Track
 - **Created**: 2026-11-21
-- **Revised**: 2026-12-10 (revision 0.5: official identifier, declared signature algorithm, JWK Set; see [Changes in revision 0.5](#changes-in-revision-05))
+- **Revised**: 2026-12-10 (revision 0.5: official identifier, declared signature algorithm, JWK Set; see [Changes in revision 0.5](#changes-in-revision-05), and its [clarification](#clarification-to-revision-05))
 - **Author(s)**: Staford Titus Selvaraj ([@stafordtituss](https://github.com/stafordtituss))
 - **Sponsor**: Luca Chang ([@LucaButBoring](https://github.com/LucaButBoring))
 - **Associated Working Group**: MCP Agents Working Group
@@ -143,11 +143,13 @@ AMEP's core specification already declares the algorithm per key, requires Ed255
 A client, gateway or auditor checks a statement in four steps, with standard tools:
 
 1. **It is for this call:** `invocation` equals the identifier the client sent.
-2. **It is for these arguments:** the SHA-256 of the JCS form of the arguments the client sent equals `args_digest`. A mismatch means something between the client and the server changed the call.
+2. **It is for these arguments:** the SHA-256 of the JCS form of the arguments the client sent equals `args_digest`. A mismatch means something between the client and the server changed the call (see below).
 3. **It is signed:** the key named by `proof.kid` is in the server's key set, declares the same `alg` as `proof.alg`, has the `observer` role, is not revoked, and is inside its `nbf`–`exp` window at `t`; and the signature verifies under it. For Ed25519, acceptance follows AMEP's exact rule (canonical `R` and `S`, no small-order keys), so that every checker accepts the same signatures.
 4. **What it says:** `completed` with a count, `not_executed`, or `failed_after_effects` with a count.
 
-A statement that fails step 1, 2 or 3 is not evidence. A client MUST NOT treat it as one, and SHOULD record why the check failed. A statement whose `alg` the checker does not support is likewise not evidence: the checker SHOULD record the reason as an unsupported algorithm, and treats the call's outcome as not established, exactly as if no statement had arrived. Statements are audit data: clients SHOULD NOT place them in the model's context.
+A statement that fails step 1 or 3 is not evidence. A client MUST NOT treat it as one, and SHOULD record why the check failed.
+
+A statement that passes steps 1 and 3 but fails step 2 is evidence, of a different fact: the server signed for this invocation, but for arguments other than those the client sent, so something between them changed the call. The client MUST NOT read the statement as describing the call it sent, and SHOULD keep the statement and record the mismatch as evidence that the arguments were changed in transit, rather than discard it. AMEP evaluates it this way in its conformance vectors: where the statement reports effects, the call is a violation of the grant's scope (invariant I2, `arguments-rewritten-in-transit`); where it reports `not_executed`, nothing happened under the changed arguments and the outcome is not established (I7, `arguments-rewritten-in-transit--nothing-executed`). A hop that rewrites calls deliberately, such as a guardrail, should keep its own signed record of the rewrite ([Security Implications](#security-implications)). A statement whose `alg` the checker does not support is likewise not evidence: the checker SHOULD record the reason as an unsupported algorithm, and treats the call's outcome as not established, exactly as if no statement had arrived. Statements are audit data: clients SHOULD NOT place them in the model's context.
 
 A recipe for steps 2 and 3 (Ed25519) with `jq`, `xxd`, `shasum` and OpenSSL alone is published with AMEP: [Verifying AMEP evidence by hand](https://github.com/stafordtituss/amep/blob/main/spec/verify-by-hand.md). AMEP's conformance suite includes call-statement vectors: a statement bound to another invocation, one signed by a key without the `observer` role, an unknown disposition, a negative count, and `not_executed` with a non-zero count.
 
@@ -266,7 +268,7 @@ Implementations of revisions 0.3 and 0.4 used the identifier `io.github.stafordt
 
 ## Reference Implementation
 
-- **TypeScript:** on the SDK's extension API from typescript-sdk#2820 (`{ id, setup(ctx) }`, `ctx.capability(...)`, `ctx.use("tools/call", ...)`), in `packages/mcp-evidence` of https://github.com/stafordtituss/amep. The middleware sees the raw request, so `args_digest` covers the arguments exactly as sent. A thrown tool error with nothing recorded signs no statement. 40 tests pass against the SDK's `main`, over in-memory, HTTP and stdio transports and both protocol eras, including recovery of a lost response through `resources/read`. It currently implements revision 0.3 under the old identifier, which adds effect receipts to the statements defined here, signs with Ed25519 only and publishes an AMEP-format key set. The revision 0.5 identifier, keys and JWK Set follow with this revision.
+- **TypeScript:** on the SDK's extension API from typescript-sdk#2820 (`{ id, setup(ctx) }`, `ctx.capability(...)`, `ctx.use("tools/call", ...)`), in `packages/mcp-evidence` of https://github.com/stafordtituss/amep. The middleware sees the raw request, so `args_digest` covers the arguments exactly as sent. A thrown tool error with nothing recorded signs no statement. 40 tests pass against the SDK's `main`, over in-memory, HTTP and stdio transports and both protocol eras, including recovery of a lost response through `resources/read`. Revision 0.5 is implemented in stafordtituss/amep#158 (`packages/mcp-evidence` 0.2.0-alpha.1): the `io.modelcontextprotocol/` identifiers, the JWK Set, a declared `proof.alg` with Ed25519 implemented and other algorithms reported as unsupported, and recovery. 59 tests pass against the SDK, over in-memory, HTTP and stdio transports and both protocol eras.
 - **Interoperability, run blind:** with AER-1 (Brennan Zambo), expected results were committed before either side ran anything (stafordtituss/amep@5f59f88). A completed call bound to its signed invocation by digest alone, and a refusal was not taken as an effect. The run found and fixed a bug in which a refusal had been imported as an effect (stafordtituss/amep#11).
 - **Evidence format and verifiers:** https://github.com/stafordtituss/amep, published as `amep-protocol` (PyPI) and `@stafordtituss/amep` (npm), with an IETF Internet-Draft (draft-stafordtituss-agentic-mandate-evidence).
 
@@ -294,6 +296,12 @@ From @LucaButBoring's review:
 9. Recovery says what a client does when a statement can't be recovered: the outcome is not established, and the absence is not evidence that the call didn't run.
 10. A sequence diagram shows the end-to-end flow, including recovery.
 11. Engagement with the Security Interest Group is planned before this moves beyond Draft.
+
+### Clarification to revision 0.5
+
+No message or wire change, so the revision stays `"0.5"`.
+
+1. A statement that fails only the argument check (step 2) is no longer "not evidence". It is kept as evidence that the call's arguments were changed between client and server, matching AMEP's conformance vectors `arguments-rewritten-in-transit` (I2, when effects executed) and `arguments-rewritten-in-transit--nothing-executed` (I7, when none did). Statements that fail the invocation or signature check (steps 1 and 3) remain not evidence. Found while implementing revision 0.5 in `packages/mcp-evidence` (stafordtituss/amep#158).
 
 ## Open Questions
 

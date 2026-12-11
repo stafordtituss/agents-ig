@@ -3,7 +3,7 @@
 - **Status**: Draft
 - **Type**: Extensions Track
 - **Created**: 2026-11-21
-- **Revised**: 2026-12-10 (revision 0.5: official identifier, declared signature algorithm, JWK Set; see [Changes in revision 0.5](#changes-in-revision-05), and its [clarification](#clarification-to-revision-05))
+- **Revised**: 2026-12-11 (revision 0.5: official identifier, declared signature algorithm, JWK Set; see [Changes in revision 0.5](#changes-in-revision-05), and its [clarifications](#clarification-to-revision-05), including [composition with Tasks](#composition-with-tasks))
 - **Author(s)**: Staford Titus Selvaraj ([@stafordtituss](https://github.com/stafordtituss))
 - **Sponsor**: Luca Chang ([@LucaButBoring](https://github.com/LucaButBoring))
 - **Associated Working Group**: MCP Agents Working Group
@@ -159,6 +159,17 @@ A server MUST persist each call's statement before returning the result, for a r
 
 When the statement can't be recovered (the server doesn't advertise `receiptRecovery`, the read fails, or the resource is not found), the client MUST treat the call's outcome as **not established**. It MUST NOT read the absence as evidence that the call did not run, nor as evidence that it did. Whether to retry is then the client's own decision, as for any lost response, and a client SHOULD NOT automatically retry a call whose effects it considers high-impact.
 
+### Composition with Tasks
+
+When a `tools/call` is run as a task, the result the client finally receives is still a `CallToolResult`, the one the Tasks extension returns for the completed task. The call statement rides in that result's `_meta`, with the same semantics as for a call that completes directly:
+
+1. **Binding.** The statement names the invocation identifier of the original `tools/call` request, not the task identifier. A client whose response to the initial request was lost, and so never learned the task identifier, can still recover the statement by invocation identifier ([Recovery](#recovery)).
+2. **When it is minted.** The statement is minted when the task reaches a terminal status, on the execution path, and stored before the terminal result is first returned. The response that creates the task carries no statement. While the task is still working or waiting for input, there is no statement, and the outcome is not established. There is deliberately no in-progress disposition: a statement is an account of a finished call, and an intermediate state would add nothing a verifier can rely on.
+3. **Terminal statuses.** A task that completed is `completed`. A task that failed or was cancelled before executing any effect is `not_executed`, and one that failed or was cancelled after executing effects is `failed_after_effects`, with its `effect_count`. Requirement 2 of [Result Metadata](#result-metadata-the-call-statement) applies: a server that cannot tell whether a cancelled task executed an effect returns no statement.
+4. **Retention.** A statement outlives its task. It stays recoverable through `resources/read` for the server's documented retention period, even after the task has expired and the Tasks extension no longer returns it.
+
+Neither extension depends on the other: a server that supports Tasks but not this extension behaves as before, and one that supports this extension but not Tasks signs statements for direct calls only.
+
 ### Key Set
 
 The `keys` URL serves a JWK Set ([RFC 7517 §5](https://www.rfc-editor.org/rfc/rfc7517#section-5)). Each key carries `kid` and `alg`, which declares the key's signature algorithm. This extension adds three members to each JWK, as RFC 7517 §4 allows:
@@ -302,6 +313,7 @@ From @LucaButBoring's review:
 No message or wire change, so the revision stays `"0.5"`.
 
 1. A statement that fails only the argument check (step 2) is no longer "not evidence". It is kept as evidence that the call's arguments were changed between client and server, matching AMEP's conformance vectors `arguments-rewritten-in-transit` (I2, when effects executed) and `arguments-rewritten-in-transit--nothing-executed` (I7, when none did). Statements that fail the invocation or signature check (steps 1 and 3) remain not evidence. Found while implementing revision 0.5 in `packages/mcp-evidence` (stafordtituss/amep#158).
+2. **Composition with Tasks** (new subsection). When a call runs as a task, the statement rides in the `CallToolResult` returned for the completed task, names the original invocation identifier, is minted at the terminal status, and outlives the task. From @LucaButBoring's suggestion that the task's result inherit the same semantics, minted on completion since `disposition` has no useful in-progress state. No new message or member.
 
 ## Open Questions
 

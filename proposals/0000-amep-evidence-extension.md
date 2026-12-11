@@ -113,6 +113,7 @@ For every `tools/call` that carried an invocation identifier, from a client that
 | `args_digest` | Lowercase hex SHA-256 of the RFC 8785 (JCS) form of the `arguments` object exactly as the server received it, before any defaults are applied (`{}` when the request had none). |
 | `disposition` | `completed`; `not_executed`, when nothing was executed (for example after a validation error or a refusal); or `failed_after_effects`, when the call failed after executing the effects it counts. |
 | `effect_count` | The number of effects the server executed for this call: `0` when `not_executed`. |
+| `task` | Present only when the call ran as a task ([Composition with Tasks](#composition-with-tasks)): the task identifier the server assigned. MUST NOT be present otherwise. |
 | `observed_by` | An identifier of the server. |
 | `t` | The time of the statement, in seconds since the epoch. |
 | `proof` | The signature ([Signing](#signing)). |
@@ -163,10 +164,11 @@ When the statement can't be recovered (the server doesn't advertise `receiptReco
 
 When a `tools/call` is run as a task, the result the client finally receives is still a `CallToolResult`, the one the Tasks extension returns for the completed task. The call statement rides in that result's `_meta`, with the same semantics as for a call that completes directly:
 
-1. **Binding.** The statement names the invocation identifier of the original `tools/call` request, not the task identifier. A client whose response to the initial request was lost, and so never learned the task identifier, can still recover the statement by invocation identifier ([Recovery](#recovery)).
+1. **Binding.** The statement names the invocation identifier of the original `tools/call` request in `invocation`, and the task identifier in `task`. Both are inside the signature, so a statement for one task can't be presented for another, and a verifier can join the statement to the task's own records. A client whose response to the initial request was lost, and so never learned the task identifier, can still recover the statement by invocation identifier ([Recovery](#recovery)).
 2. **When it is minted.** The statement is minted when the task reaches a terminal status, on the execution path, and stored before the terminal result is first returned. The response that creates the task carries no statement. While the task is still working or waiting for input, there is no statement, and the outcome is not established. There is deliberately no in-progress disposition: a statement is an account of a finished call, and an intermediate state would add nothing a verifier can rely on.
 3. **Terminal statuses.** A task that completed is `completed`. A task that failed or was cancelled before executing any effect is `not_executed`, and one that failed or was cancelled after executing effects is `failed_after_effects`, with its `effect_count`. Requirement 2 of [Result Metadata](#result-metadata-the-call-statement) applies: a server that cannot tell whether a cancelled task executed an effect returns no statement.
 4. **Retention.** A statement outlives its task. It stays recoverable through `resources/read` for the server's documented retention period, even after the task has expired and the Tasks extension no longer returns it.
+5. **One task per invocation.** A server MUST treat the invocation identifier as an idempotency key for task creation. A `tools/call` that repeats an invocation identifier the server has already accepted MUST NOT create a second task or execute again: the server returns the existing task, or its result once terminal. A repeat whose `args_digest` differs MUST be rejected. Without this, a client retrying after a lost response creates a second task that may execute the same effects again, and the two tasks' statements share one invocation identifier.
 
 Neither extension depends on the other: a server that supports Tasks but not this extension behaves as before, and one that supports this extension but not Tasks signs statements for direct calls only.
 
@@ -314,6 +316,8 @@ No message or wire change, so the revision stays `"0.5"`.
 
 1. A statement that fails only the argument check (step 2) is no longer "not evidence". It is kept as evidence that the call's arguments were changed between client and server, matching AMEP's conformance vectors `arguments-rewritten-in-transit` (I2, when effects executed) and `arguments-rewritten-in-transit--nothing-executed` (I7, when none did). Statements that fail the invocation or signature check (steps 1 and 3) remain not evidence. Found while implementing revision 0.5 in `packages/mcp-evidence` (stafordtituss/amep#158).
 2. **Composition with Tasks** (new subsection). When a call runs as a task, the statement rides in the `CallToolResult` returned for the completed task, names the original invocation identifier, is minted at the terminal status, and outlives the task. From @LucaButBoring's suggestion that the task's result inherit the same semantics, minted on completion since `disposition` has no useful in-progress state. No new message or member.
+
+3. **The task identifier in the statement** (Composition with Tasks, items 1 and 5). A statement for a call run as a task carries `task`, and the invocation identifier is the idempotency key for task creation. This closes two failure modes: a retry after a lost response creating a second task, and a statement for one task being presented for another. `task` appears only for calls run as tasks, and the checking steps are unchanged, so the revision stays `"0.5"`. From @LucaButBoring's question on how the task identifier relates to the invocation identifier.
 
 ## Open Questions
 

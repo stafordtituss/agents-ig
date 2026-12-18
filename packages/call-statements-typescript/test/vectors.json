@@ -1,0 +1,219 @@
+{
+  "generator": "@stafordtituss/amep (sdk.callStatement, Key.sign v 2), via scripts/generate-vectors.mjs",
+  "key": {
+    "kid": "vector-observer-1",
+    "roles": [
+      "observer"
+    ],
+    "pkcs8Pem": "-----BEGIN PRIVATE KEY-----\nMC4CAQAwBQYDK2VwBCIEIAwQqdTPmyj1Qzjmx4kwR3jPTUM0Q1sbfwYEXjBky7oM\n-----END PRIVATE KEY-----\n",
+    "publicEntry": {
+      "kid": "vector-observer-1",
+      "alg": "Ed25519",
+      "x": "4b07dc34c46011df55a85c58201cfded1534e4ec8883ac718fc3c5e8f1c0136d",
+      "roles": [
+        "observer"
+      ]
+    }
+  },
+  "args": {
+    "empty": {},
+    "simple": {
+      "ticket_id": "4821",
+      "status": "closed"
+    },
+    "key order and nesting": {
+      "z": 1,
+      "a": {
+        "y": [
+          3,
+          2,
+          1
+        ],
+        "b": null,
+        "a": true
+      },
+      "m": "x"
+    },
+    "numbers": {
+      "int": 42,
+      "neg": -7,
+      "zero": 0,
+      "negzero": 0,
+      "frac": 0.1,
+      "big": 9007199254740991,
+      "exp": 1000000000000000,
+      "small": 1.5e-7,
+      "f": 123.456
+    },
+    "unicode": {
+      "é": "café",
+      "€": "€",
+      "emoji": "😀",
+      "😀": 1,
+      "￿": 2,
+      "nul": "\u0000",
+      "ctl": "\u001f",
+      "quote": "\"\\/"
+    },
+    "utf16 sort": {
+      "é": 1,
+      "é": 2,
+      "😀": 3,
+      "דּ": 4,
+      "a": 5,
+      "A": 6,
+      "_": 7
+    },
+    "array of objects": {
+      "items": [
+        {
+          "b": 2,
+          "a": 1
+        },
+        [],
+        {},
+        "",
+        false
+      ]
+    }
+  },
+  "vectors": [
+    {
+      "name": "simple: completed",
+      "input": {
+        "id": "server:vectors.example:c-1",
+        "invocation": "i-vector-1",
+        "observedBy": "server:vectors.example",
+        "disposition": "completed",
+        "effectCount": 1,
+        "t": 1797465600,
+        "args": "simple"
+      },
+      "argsDigest": "9ef841631778412cdfbe87c75b1309737187fe5890f1362e04467f3d48578405",
+      "signingInputHex": "414d45502d76302e330063616c6c5f73746174656d656e74007b22617267735f646967657374223a2239656638343136333137373834313263646662653837633735623133303937333731383766653538393066313336326530343436376633643438353738343035222c22646973706f736974696f6e223a22636f6d706c65746564222c226566666563745f636f756e74223a312c226964223a227365727665723a766563746f72732e6578616d706c653a632d31222c22696e766f636174696f6e223a22692d766563746f722d31222c226b696e64223a2263616c6c5f73746174656d656e74222c226f627365727665645f6279223a227365727665723a766563746f72732e6578616d706c65222c2274223a313739373436353630307d",
+      "statementJson": "{\"id\":\"server:vectors.example:c-1\",\"kind\":\"call_statement\",\"invocation\":\"i-vector-1\",\"observed_by\":\"server:vectors.example\",\"disposition\":\"completed\",\"effect_count\":1,\"t\":1797465600,\"args_digest\":\"9ef841631778412cdfbe87c75b1309737187fe5890f1362e04467f3d48578405\",\"proof\":{\"kid\":\"vector-observer-1\",\"alg\":\"Ed25519\",\"v\":2,\"sig\":\"ea4aed064c0a0984214d1af760765733133494ffe3492a6a988df67b61ce5544a51bf0967912a4fec8b24bc5fcaf9cdd52762cfc0761a10af4f07141658f2e09\"}}"
+    },
+    {
+      "name": "empty: not_executed",
+      "input": {
+        "id": "server:vectors.example:c-2",
+        "invocation": "i-vector-2",
+        "observedBy": "server:vectors.example",
+        "disposition": "not_executed",
+        "effectCount": 0,
+        "t": 1797465601,
+        "args": "empty"
+      },
+      "argsDigest": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+      "signingInputHex": "414d45502d76302e330063616c6c5f73746174656d656e74007b22617267735f646967657374223a2234343133366661333535623336373861313134366164313666376538363439653934666234666332316665373765383331306330363066363163616166663861222c22646973706f736974696f6e223a226e6f745f6578656375746564222c226566666563745f636f756e74223a302c226964223a227365727665723a766563746f72732e6578616d706c653a632d32222c22696e766f636174696f6e223a22692d766563746f722d32222c226b696e64223a2263616c6c5f73746174656d656e74222c226f627365727665645f6279223a227365727665723a766563746f72732e6578616d706c65222c2274223a313739373436353630317d",
+      "statementJson": "{\"id\":\"server:vectors.example:c-2\",\"kind\":\"call_statement\",\"invocation\":\"i-vector-2\",\"observed_by\":\"server:vectors.example\",\"disposition\":\"not_executed\",\"effect_count\":0,\"t\":1797465601,\"args_digest\":\"44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a\",\"proof\":{\"kid\":\"vector-observer-1\",\"alg\":\"Ed25519\",\"v\":2,\"sig\":\"7a30da1f06bdda1e904938931024bdd27ef0fa6f1ab755beb7187df95728a3a3b1db3130c6cc21652cc8861fbd0cb46c1250076a69703dc74324987332b9c305\"}}"
+    },
+    {
+      "name": "key order and nesting: failed_after_effects",
+      "input": {
+        "id": "server:vectors.example:c-3",
+        "invocation": "i-vector-3",
+        "observedBy": "server:vectors.example",
+        "disposition": "failed_after_effects",
+        "effectCount": 3,
+        "t": 1797465602,
+        "args": "key order and nesting"
+      },
+      "argsDigest": "3fed7df0809ed5a5a4ca255f99fcd015ccec117b12ae0d1c87704aaa9d45c543",
+      "signingInputHex": "414d45502d76302e330063616c6c5f73746174656d656e74007b22617267735f646967657374223a2233666564376466303830396564356135613463613235356639396663643031356363656331313762313261653064316338373730346161613964343563353433222c22646973706f736974696f6e223a226661696c65645f61667465725f65666665637473222c226566666563745f636f756e74223a332c226964223a227365727665723a766563746f72732e6578616d706c653a632d33222c22696e766f636174696f6e223a22692d766563746f722d33222c226b696e64223a2263616c6c5f73746174656d656e74222c226f627365727665645f6279223a227365727665723a766563746f72732e6578616d706c65222c2274223a313739373436353630327d",
+      "statementJson": "{\"id\":\"server:vectors.example:c-3\",\"kind\":\"call_statement\",\"invocation\":\"i-vector-3\",\"observed_by\":\"server:vectors.example\",\"disposition\":\"failed_after_effects\",\"effect_count\":3,\"t\":1797465602,\"args_digest\":\"3fed7df0809ed5a5a4ca255f99fcd015ccec117b12ae0d1c87704aaa9d45c543\",\"proof\":{\"kid\":\"vector-observer-1\",\"alg\":\"Ed25519\",\"v\":2,\"sig\":\"4c333f78bace7f38362503485afaf095ac5e4c89f2666bc8c51ce530956e19c9925eaff15518a6e23ae59b40e748593f0b9790f14439246e0d8169486af13406\"}}"
+    },
+    {
+      "name": "numbers: completed",
+      "input": {
+        "id": "server:vectors.example:c-4",
+        "invocation": "i-vector-4",
+        "observedBy": "server:vectors.example",
+        "disposition": "completed",
+        "effectCount": 2,
+        "t": 1797465603,
+        "args": "numbers"
+      },
+      "argsDigest": "210796824fb99e8a4c861c1b651c3c7de0a036d265d28b392621dc67d3c04764",
+      "signingInputHex": "414d45502d76302e330063616c6c5f73746174656d656e74007b22617267735f646967657374223a2232313037393638323466623939653861346338363163316236353163336337646530613033366432363564323862333932363231646336376433633034373634222c22646973706f736974696f6e223a22636f6d706c65746564222c226566666563745f636f756e74223a322c226964223a227365727665723a766563746f72732e6578616d706c653a632d34222c22696e766f636174696f6e223a22692d766563746f722d34222c226b696e64223a2263616c6c5f73746174656d656e74222c226f627365727665645f6279223a227365727665723a766563746f72732e6578616d706c65222c2274223a313739373436353630337d",
+      "statementJson": "{\"id\":\"server:vectors.example:c-4\",\"kind\":\"call_statement\",\"invocation\":\"i-vector-4\",\"observed_by\":\"server:vectors.example\",\"disposition\":\"completed\",\"effect_count\":2,\"t\":1797465603,\"args_digest\":\"210796824fb99e8a4c861c1b651c3c7de0a036d265d28b392621dc67d3c04764\",\"proof\":{\"kid\":\"vector-observer-1\",\"alg\":\"Ed25519\",\"v\":2,\"sig\":\"249484401a11fa1e4f45f91d2807bc51da735641b1db0de632c4dd38f22c3dd28af665dc5c5fb0ac93853ba49a2898115bafca0134b3d4b4cefcc2db4162da00\"}}"
+    },
+    {
+      "name": "unicode: completed",
+      "input": {
+        "id": "server:vectors.example:c-5",
+        "invocation": "i-vector-5",
+        "observedBy": "server:vectors.example",
+        "disposition": "completed",
+        "effectCount": 1,
+        "t": 1797465604,
+        "args": "unicode"
+      },
+      "argsDigest": "524183d34a603fed3155bd034c3d09e7ba686b11bb53a4d01ebe0651cca8d6b7",
+      "signingInputHex": "414d45502d76302e330063616c6c5f73746174656d656e74007b22617267735f646967657374223a2235323431383364333461363033666564333135356264303334633364303965376261363836623131626235336134643031656265303635316363613864366237222c22646973706f736974696f6e223a22636f6d706c65746564222c226566666563745f636f756e74223a312c226964223a227365727665723a766563746f72732e6578616d706c653a632d35222c22696e766f636174696f6e223a22692d766563746f722d35222c226b696e64223a2263616c6c5f73746174656d656e74222c226f627365727665645f6279223a227365727665723a766563746f72732e6578616d706c65222c2274223a313739373436353630347d",
+      "statementJson": "{\"id\":\"server:vectors.example:c-5\",\"kind\":\"call_statement\",\"invocation\":\"i-vector-5\",\"observed_by\":\"server:vectors.example\",\"disposition\":\"completed\",\"effect_count\":1,\"t\":1797465604,\"args_digest\":\"524183d34a603fed3155bd034c3d09e7ba686b11bb53a4d01ebe0651cca8d6b7\",\"proof\":{\"kid\":\"vector-observer-1\",\"alg\":\"Ed25519\",\"v\":2,\"sig\":\"df5240f6de022f245a69d818c2780f52c5446d90f02c619e81acb449fa030f1859dac6dbbb5edfa31e2f822478da978ca07d35385812713ec080141ce59abf0b\"}}"
+    },
+    {
+      "name": "utf16 sort: not_executed",
+      "input": {
+        "id": "server:vectors.example:c-6",
+        "invocation": "i-vector-6",
+        "observedBy": "server:vectors.example",
+        "disposition": "not_executed",
+        "effectCount": 0,
+        "t": 1797465605,
+        "args": "utf16 sort"
+      },
+      "argsDigest": "087d8f05da1021cc1a41a388c4f4d105b5deba650b9ea5ed6cfc2da91fbf8e8d",
+      "signingInputHex": "414d45502d76302e330063616c6c5f73746174656d656e74007b22617267735f646967657374223a2230383764386630356461313032316363316134316133383863346634643130356235646562613635306239656135656436636663326461393166626638653864222c22646973706f736974696f6e223a226e6f745f6578656375746564222c226566666563745f636f756e74223a302c226964223a227365727665723a766563746f72732e6578616d706c653a632d36222c22696e766f636174696f6e223a22692d766563746f722d36222c226b696e64223a2263616c6c5f73746174656d656e74222c226f627365727665645f6279223a227365727665723a766563746f72732e6578616d706c65222c2274223a313739373436353630357d",
+      "statementJson": "{\"id\":\"server:vectors.example:c-6\",\"kind\":\"call_statement\",\"invocation\":\"i-vector-6\",\"observed_by\":\"server:vectors.example\",\"disposition\":\"not_executed\",\"effect_count\":0,\"t\":1797465605,\"args_digest\":\"087d8f05da1021cc1a41a388c4f4d105b5deba650b9ea5ed6cfc2da91fbf8e8d\",\"proof\":{\"kid\":\"vector-observer-1\",\"alg\":\"Ed25519\",\"v\":2,\"sig\":\"5d9f8e8e66c28e7110399dde2bc53001a01d460080a059fdfb479043c356432765b7fc009aa95d9cb411955593ebd00395e13ea40f0d6509ff0acd0e76f5df0d\"}}"
+    },
+    {
+      "name": "array of objects: completed",
+      "input": {
+        "id": "server:vectors.example:c-7",
+        "invocation": "i-vector-7",
+        "observedBy": "server:vectors.example",
+        "disposition": "completed",
+        "effectCount": 100,
+        "t": 1797465606,
+        "args": "array of objects"
+      },
+      "argsDigest": "fe9a9de97e41893b7f32d2b04043b6f5d278df1771af055586b5eb0413e7656c",
+      "signingInputHex": "414d45502d76302e330063616c6c5f73746174656d656e74007b22617267735f646967657374223a2266653961396465393765343138393362376633326432623034303433623666356432373864663137373161663035353538366235656230343133653736353663222c22646973706f736974696f6e223a22636f6d706c65746564222c226566666563745f636f756e74223a3130302c226964223a227365727665723a766563746f72732e6578616d706c653a632d37222c22696e766f636174696f6e223a22692d766563746f722d37222c226b696e64223a2263616c6c5f73746174656d656e74222c226f627365727665645f6279223a227365727665723a766563746f72732e6578616d706c65222c2274223a313739373436353630367d",
+      "statementJson": "{\"id\":\"server:vectors.example:c-7\",\"kind\":\"call_statement\",\"invocation\":\"i-vector-7\",\"observed_by\":\"server:vectors.example\",\"disposition\":\"completed\",\"effect_count\":100,\"t\":1797465606,\"args_digest\":\"fe9a9de97e41893b7f32d2b04043b6f5d278df1771af055586b5eb0413e7656c\",\"proof\":{\"kid\":\"vector-observer-1\",\"alg\":\"Ed25519\",\"v\":2,\"sig\":\"e0f0335a4a4f6df8c812245c24fb4626730da976e56c0386f7f205aa580be4ac965117f0655da18907939107229066431d26f84120bbfb76b97ca0216660d70d\"}}"
+    },
+    {
+      "name": "simple: completed (task)",
+      "input": {
+        "id": "server:vectors.example:c-8",
+        "invocation": "i-vector-8",
+        "observedBy": "server:vectors.example",
+        "disposition": "completed",
+        "effectCount": 1,
+        "t": 1797465607,
+        "args": "simple",
+        "task": "task-7f3a"
+      },
+      "argsDigest": "9ef841631778412cdfbe87c75b1309737187fe5890f1362e04467f3d48578405",
+      "signingInputHex": "414d45502d76302e330063616c6c5f73746174656d656e74007b22617267735f646967657374223a2239656638343136333137373834313263646662653837633735623133303937333731383766653538393066313336326530343436376633643438353738343035222c22646973706f736974696f6e223a22636f6d706c65746564222c226566666563745f636f756e74223a312c226964223a227365727665723a766563746f72732e6578616d706c653a632d38222c22696e766f636174696f6e223a22692d766563746f722d38222c226b696e64223a2263616c6c5f73746174656d656e74222c226f627365727665645f6279223a227365727665723a766563746f72732e6578616d706c65222c2274223a313739373436353630372c227461736b223a227461736b2d37663361227d",
+      "statementJson": "{\"id\":\"server:vectors.example:c-8\",\"kind\":\"call_statement\",\"invocation\":\"i-vector-8\",\"observed_by\":\"server:vectors.example\",\"disposition\":\"completed\",\"effect_count\":1,\"t\":1797465607,\"args_digest\":\"9ef841631778412cdfbe87c75b1309737187fe5890f1362e04467f3d48578405\",\"task\":\"task-7f3a\",\"proof\":{\"kid\":\"vector-observer-1\",\"alg\":\"Ed25519\",\"v\":2,\"sig\":\"88071aa2a84bea64ab2e59f1c4aa4c91d46cfa6c389ab6c6756b2eb671fbc3f0737da595c69b278352ce4b3bdd081b6a4c63289a8132d207fbe8393663aef60d\"}}"
+    },
+    {
+      "name": "empty: not_executed (task)",
+      "input": {
+        "id": "server:vectors.example:c-9",
+        "invocation": "i-vector-9",
+        "observedBy": "server:vectors.example",
+        "disposition": "not_executed",
+        "effectCount": 0,
+        "t": 1797465608,
+        "args": "empty",
+        "task": "task-0"
+      },
+      "argsDigest": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+      "signingInputHex": "414d45502d76302e330063616c6c5f73746174656d656e74007b22617267735f646967657374223a2234343133366661333535623336373861313134366164313666376538363439653934666234666332316665373765383331306330363066363163616166663861222c22646973706f736974696f6e223a226e6f745f6578656375746564222c226566666563745f636f756e74223a302c226964223a227365727665723a766563746f72732e6578616d706c653a632d39222c22696e766f636174696f6e223a22692d766563746f722d39222c226b696e64223a2263616c6c5f73746174656d656e74222c226f627365727665645f6279223a227365727665723a766563746f72732e6578616d706c65222c2274223a313739373436353630382c227461736b223a227461736b2d30227d",
+      "statementJson": "{\"id\":\"server:vectors.example:c-9\",\"kind\":\"call_statement\",\"invocation\":\"i-vector-9\",\"observed_by\":\"server:vectors.example\",\"disposition\":\"not_executed\",\"effect_count\":0,\"t\":1797465608,\"args_digest\":\"44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a\",\"task\":\"task-0\",\"proof\":{\"kid\":\"vector-observer-1\",\"alg\":\"Ed25519\",\"v\":2,\"sig\":\"4dbf31dfffbc7e1bbd01950809c4827fd1d9520dea883744883b65c37419357e6efa177164ea7310dd471b5b5a1a367d41a55e90f840c71655351778e7c58c00\"}}"
+    }
+  ]
+}

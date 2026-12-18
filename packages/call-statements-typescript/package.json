@@ -1,0 +1,47 @@
+{
+  "name": "@modelcontextprotocol/call-statements",
+  "version": "0.5.0-alpha.1",
+  "private": true,
+  "description": "Reference implementation of the io.modelcontextprotocol/call-statements MCP extension (revision 0.5: signed call statements, Ed25519) on the MCP TypeScript SDK's extension API",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.mjs",
+    "./server": "./src/extension.mjs",
+    "./client": "./src/client.mjs",
+    "./keys": "./src/keys.mjs",
+    "./statement": "./src/statement.mjs",
+    "./conformance-fixture": "./src/conformance-fixture.mjs"
+  },
+  "files": [
+    "src",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "test": "node --test test/",
+    "fixture": "node src/conformance-fixture.mjs",
+    "vectors": "node scripts/generate-vectors.mjs > test/vectors.json"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "peerDependencies": {
+    "@modelcontextprotocol/client": ">=2.5.0",
+    "@modelcontextprotocol/server": ">=2.5.0"
+  },
+  "dependencies": {
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/client": "2.5.0",
+    "@modelcontextprotocol/server": "2.5.0",
+    "@stafordtituss/amep": "0.3.9"
+  },
+  "license": "Apache-2.0",
+  "author": "Staford Titus Selvaraj",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/modelcontextprotocol/agents-ig.git",
+    "directory": "packages/call-statements-typescript"
+  }
+}

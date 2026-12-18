@@ -1,0 +1,131 @@
+// A server for the MCP conformance suite's call statements scenario (`sep-9997-call-statements` in
+// modelcontextprotocol/conformance; 9997 is a placeholder number until the proposal has a SEP).
+//
+// It installs the extension and one diagnostic tool, `call_statements_conformance_fixture`, which takes
+// `{ outcome, effects }` and does what it is told:
+//   completed             execute `effects` effects (default 1) and return a normal result
+//   not_executed          refuse before executing anything (throws NotExecuted)
+//   failed_after_effects  execute `effects` effects (default 1), then return a tool error
+//   unknown               return a tool error with nothing recorded, so the outcome is unknown and no statement is signed
+// The effects are counted, not real.
+//
+// It serves on localhost over plain HTTP. The proposal types the key set URL as HTTPS; the extension accepts plain
+// HTTP to a loopback host on the server side only, as OAuth does for loopback redirect URIs (RFC 8252 section 7.3),
+// and the conformance scenario accepts it only when the server under test is itself on a loopback host.
+//   - /mcp: the 2026-07-28 era per request (createMcpHandler), and the 2025 era over a sessionful streamable HTTP
+//     transport, since a stateless 2025-era client has nowhere to keep its initialize-time capabilities;
+//   - /.well-known/call-statement-keys.json: the JWK Set.
+//
+// Run:
+//   PORT=3410 node src/conformance-fixture.mjs
+// and point the suite at it:
+//   node dist/index.js server --url http://localhost:3410/mcp --scenario sep-9997-call-statements
+import { createServer } from "node:http";
+import { randomUUID } from "node:crypto";
+import { fileURLToPath } from "node:url";
+import {
+  McpServer, WebStandardStreamableHTTPServerTransport, createMcpHandler, isLegacyRequest,
+} from "@modelcontextprotocol/server";
+import { SigningKey } from "./statement.mjs";
+import { z } from "zod";
+import { NotExecuted, callStatements, recordEffect } from "./extension.mjs";
+import { jwkSet, toJwk } from "./keys.mjs";
+
+export const FIXTURE_TOOL = "call_statements_conformance_fixture";
+export const KEYS_PATH = "/.well-known/call-statement-keys.json";
+
+/** The MCP server factory, the shared extension instance and the published JWK Set. */
+export function conformanceFixture({ origin, observerKey = SigningKey.generate("fixture-observer-1", ["observer"]) }) {
+  const now = Math.floor(Date.now() / 1000);
+  const evidence = callStatements({ observerKey, observedBy: "server:call-statements-fixture", keysUrl: `${origin}${KEYS_PATH}` });
+  const jwks = jwkSet(toJwk(observerKey, { nbf: now - 60, exp: now + 7 * 86400, revoked: false }));
+  const factory = () => {
+    const mcp = new McpServer({ name: "call-statements-fixture", version: "0.1.0" }, { extensions: [evidence] });
+    mcp.registerTool(FIXTURE_TOOL, {
+      description: "Conformance fixture: performs the outcome it is asked for, with counted effects.",
+      inputSchema: z.object({
+        outcome: z.enum(["completed", "not_executed", "failed_after_effects", "unknown"]).optional(),
+        effects: z.number().int().min(0).max(100).optional(),
+      }),
+    }, async ({ outcome = "completed", effects }) => {
+      const n = effects ?? 1;
+      const act = () => { for (let i = 0; i < n; i++) recordEffect("fixture.effect", `fixture:effect/${i}`, "write_local"); };
+      switch (outcome) {
+        case "not_executed":
+          throw new NotExecuted("refused by the fixture before executing anything");
+        case "failed_after_effects":
+          act();
+          return { isError: true, content: [{ type: "text", text: `failed after ${n} effect(s)` }] };
+        case "unknown":
+          return { isError: true, content: [{ type: "text", text: "downstream system crashed; outcome unknown" }] };
+        default:
+          act();
+          return { content: [{ type: "text", text: `completed with ${n} effect(s)` }] };
+      }
+    });
+    return mcp;
+  };
+  return { factory, evidence, jwks };
+}
+
+/** A fetch-style handler: modern traffic per request, legacy traffic over sessions, and the key set. */
+export function fixtureHandler(fixture) {
+  const modern = createMcpHandler(fixture.factory, { legacy: "reject" });
+  const sessions = new Map();
+
+  async function legacy(request) {
+    const id = request.headers.get("mcp-session-id");
+    if (id) {
+      const t = sessions.get(id);
+      if (!t) return new Response(JSON.stringify({ jsonrpc: "2.0", id: null, error: { code: -32001, message: "Session not found" } }),
+        { status: 404, headers: { "content-type": "application/json" } });
+      if (request.method === "DELETE") sessions.delete(id);
+      return t.handleRequest(request);
+    }
+    const t = new WebStandardStreamableHTTPServerTransport({
+      sessionIdGenerator: () => randomUUID(),
+      onsessioninitialized: sid => { sessions.set(sid, t); },
+    });
+    await fixture.factory().connect(t);
+    return t.handleRequest(request);
+  }
+
+  return async request => {
+    const url = new URL(request.url);
+    if (url.pathname === KEYS_PATH && request.method === "GET")
+      return new Response(JSON.stringify(fixture.jwks), { headers: { "content-type": "application/json" } });
+    if (url.pathname !== "/mcp") return new Response("not found", { status: 404 });
+    return (await isLegacyRequest(request.clone())) ? legacy(request) : modern.fetch(request);
+  };
+}
+
+/** Adapt a fetch-style handler to node's http server, streaming the response (SSE included). */
+function nodeAdapter(handler, origin) {
+  return async (req, res) => {
+    try {
+      const chunks = [];
+      for await (const c of req) chunks.push(c);
+      const body = chunks.length ? Buffer.concat(chunks) : undefined;
+      const headers = new Headers();
+      for (const [k, v] of Object.entries(req.headers)) if (v !== undefined) headers.set(k, Array.isArray(v) ? v.join(", ") : v);
+      const response = await handler(new Request(new URL(req.url, origin), {
+        method: req.method, headers, body: req.method === "GET" || req.method === "HEAD" ? undefined : body,
+      }));
+      res.writeHead(response.status, Object.fromEntries(response.headers));
+      if (!response.body) return res.end();
+      for await (const chunk of response.body) res.write(chunk);
+      res.end();
+    } catch (e) {
+      if (!res.headersSent) res.writeHead(500, { "content-type": "text/plain" });
+      res.end(String(e?.message ?? e));
+    }
+  };
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const port = Number(process.env.PORT ?? 3410);
+  const origin = `http://localhost:${port}`;
+  const handler = fixtureHandler(conformanceFixture({ origin }));
+  createServer(nodeAdapter(handler, origin))
+    .listen(port, "localhost", () => console.log(`call statements conformance fixture on ${origin}/mcp`));
+}

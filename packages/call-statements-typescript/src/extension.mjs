@@ -1,5 +1,6 @@
 // The MCP extension `io.modelcontextprotocol/call-statements` (revision 0.5, modelcontextprotocol/agents-ig#31), on
-// the MCP TypeScript SDK's extension API (`{ id, setup(ctx) }`, typescript-sdk#2820).
+// the MCP TypeScript SDK's extension API (`{ id, setup(ctx) }`, typescript-sdk#2820). The call statement is AMEP's
+// (Agentic Mandate Evidence Protocol, spec 5.14; https://github.com/stafordtituss/amep), where the extension started.
 //
 // Server side: `callStatements(options)` is a server extension. Its setup advertises the extension with
 // `ctx.capability(...)`, registers statement recovery as a resource template (unless turned off), and wraps

@@ -8,13 +8,15 @@ For each tool call a client opts in for, a server that installs the extension si
 - the SHA-256 digest of the arguments exactly as the server received them;
 - for a call run as a task, the task identifier.
 
+The extension grew out of AMEP, the Agentic Mandate Evidence Protocol (see [Origin](#origin)).
+
 The server stores the statement before it returns the result, so a client whose response was lost can fetch it. Anyone holding the statement can check it offline against the server's published key set.
 
 **Status: experimental.** The SDK's extension API is itself experimental, and the proposal has not been accepted. The package is not published yet (`"private": true`); releases will be cut from this folder with package-specific tags.
 
 ## Origin
 
-The call statement is the one defined in the Agentic Mandate Evidence Protocol (AMEP), spec section 5.14, by Staford Titus Selvaraj: <https://github.com/stafordtituss/amep>. The statements this package signs are AMEP evidence. The signed bytes keep AMEP's domain separator, `"AMEP-v0.3" 0x00 "call_statement" 0x00`, which is part of the extension's wire format.
+This extension grew out of the Agentic Mandate Evidence Protocol (AMEP), by Staford Titus Selvaraj: <https://github.com/stafordtituss/amep>. The call statement is the one AMEP defines in spec section 5.14, and AMEP's `packages/mcp-evidence` was the extension's first implementation. The statements this package signs are AMEP evidence. The signed bytes keep AMEP's domain separator, `"AMEP-v0.3" 0x00 "call_statement" 0x00`, which is part of the extension's wire format.
 
 This package doesn't depend on AMEP. Its statements are byte-identical to those of AMEP's own implementation (`packages/mcp-evidence` there) for the same key and inputs, and AMEP's verifiers accept them. The tests check this: `test/vectors.test.mjs` against vectors that AMEP's package generated, and `test/cross-check.test.mjs` live against `@stafordtituss/amep`, which is a dev dependency only.
 

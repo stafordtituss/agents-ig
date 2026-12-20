@@ -73,7 +73,9 @@ mcp.registerTool("get_ticket", { inputSchema, annotations: { readOnlyHint: true 
 
 Tools stay ordinary `registerTool` tools. The extension wraps `tools/call` with `ctx.use(...)` and only adds the statement to the result's `_meta`. It digests the raw request, so `args_digest` covers the arguments as sent, before schema defaults (`test/raw-arguments.test.mjs`).
 
-Arguments holding a number outside I-JSON (magnitude above 2^53 − 1, or not finite, such as `1e400`) can't be digested the same way by every implementation (AMEP spec 12.1, "Number range"). The call still runs, and the statement carries `args_unbound: "non_ijson_number"` instead of `args_digest`. `checkStatement` then returns `argumentsBound: false`: the binding to the arguments is not established, which is never a mismatch. If the arguments the client sent hold no such number, though, the server received other arguments, and that fails step 2 (`test/no-effects-and-numbers.test.mjs`).
+Arguments holding a number outside I-JSON (magnitude above 2^53 − 1, or not finite, such as `1e400`) can't be digested the same way by every implementation (AMEP spec 12.1, "Number range"). `1e400` is the worst case: JavaScript parses it to `Infinity`, which `JSON.stringify` then writes as `null`, so a careless pipeline changes the value's type, not only its precision. The call still runs, and the statement carries `args_unbound: "non_ijson_number"` instead of `args_digest`, with `args_unbound_paths`: the JSON Pointer (RFC 6901) of each such number, sorted by UTF-16 code units, never the number itself (`{ order: { lines: [{ qty: 1 }, { qty: 2 ** 60 }] } }` gives `["/order/lines/1/qty"]`). Both are signed.
+
+What that proves depends on who checks. The caller, holding the arguments it sent, gets `argumentsBound: false` and `argsUnboundPaths` from `checkStatement` only when its own numbers outside I-JSON sit at exactly those paths: the binding is not established, which is never a mismatch. If the arguments it sent hold no such number, or hold them elsewhere (a hop moved one, or added one at a new path), the server received other arguments, and step 2 fails as a rewrite. A third party holding only the statement can't verify any of that: for it, no binding was established, for a reason the signer asserts (`test/no-effects-and-numbers.test.mjs`).
 
 Options:
 - `receiptRecovery: false` serves no statements through `resources/read` and leaves `receiptRecovery` out of the settings.
@@ -84,11 +86,15 @@ Options:
 
 `not_executed` is signed only when the server knows the tool did not run: it threw `NotExecuted` before acting. A tool that ran and forgot `recordEffect` must never get a signed claim that nothing ran.
 
-A normal result with no effect recorded is `completed` with `effect_count` 0 only when the server knows the tool has no effects:
-- the tool is registered with MCP's `readOnlyHint: true` annotation, the server's own declaration;
-- or the tool called `recordNoEffect()` during the call.
+A normal result with no effect recorded is `completed` with `effect_count` 0 only when the server knows the tool has no effects, and the statement says how it knows in `effects_basis`, inside the signature:
+- `tool_affirmed`: the tool called `recordNoEffect()` during the call (this wins when both apply, as the claim about this call);
+- `declared_readonly`: the tool is registered with MCP's `readOnlyHint: true` annotation, a hint given at registration.
 
-Otherwise, and for an error result with nothing recorded (the SDK turns a thrown tool error into an error result before middleware sees it), the outcome is unknown, so **no statement is signed or stored** (`test/failure-window.test.mjs`, `test/no-effects-and-numbers.test.mjs`). Effects recorded and then an error give `failed_after_effects` with the count. Effects recorded in a call that also called `recordNoEffect()` are a tool bug: the effects are signed, and the `report` option (default `console.warn`) is told.
+Neither is proof that nothing happened: only `ledger_observed`, an effect ledger independent of the tool, would be, and this package has none, so it never signs that. `checkStatement` returns the basis as `effectsBasis` with every completed/0 outcome, so a hint never reads as proof, and treats a completed/0 statement without a known `effects_basis`, or one that carries it with any other outcome, as malformed (step 4). `effects_basis`, `args_unbound_paths` and the unattested grade below were suggested by Brandon (Voicescape) in review of the proposal.
+
+Otherwise, and for an error result with nothing recorded (the SDK turns a thrown tool error into an error result before middleware sees it), the outcome is unknown, so **no statement is signed or stored** (`test/failure-window.test.mjs`, `test/no-effects-and-numbers.test.mjs`). Effects recorded and then an error give `failed_after_effects` with the count. Effects recorded in a call that also called `recordNoEffect()` are a tool bug: the effects are signed, with no `effects_basis`, and the `report` option (default `console.warn`) is told.
+
+No statement is never "nothing happened". `StatementClient` grades a call that came back without one as unattested (`{ established: false, reason: "no statement returned: unattested" }`), and never infers `not_executed` from the silence.
 
 ### Calls run as tasks
 
@@ -154,11 +160,11 @@ Both pass 27 of 27 checks. (`--force` because an extension scenario is not on th
 npm test
 ```
 
-106 tests. They run real MCP sessions on both protocol eras (`initialize`, and `2026-07-28` with `server/discover`), over in-memory, HTTP and stdio transports, and cover:
+115 tests. They run real MCP sessions on both protocol eras (`initialize`, and `2026-07-28` with `server/discover`), over in-memory, HTTP and stdio transports, and cover:
 - the key set and each step of checking a statement, including an ML-DSA-65 statement, which is not evidence;
 - recovery, and the cases where it fails;
 - the failure window between an effect and `recordEffect`;
-- when a call with no effect recorded is signed (`readOnlyHint`, `recordNoEffect()`, a refusal, or nothing), and arguments holding a number outside I-JSON (`args_unbound`);
+- when a call with no effect recorded is signed (`readOnlyHint`, `recordNoEffect()`, a refusal, or nothing) and its `effects_basis`, and arguments holding a number outside I-JSON (`args_unbound`, `args_unbound_paths`, and a rewrite that moves a big number);
 - calls run as tasks (`test/tasks.test.mjs` drives the middleware directly, since the SDK runs no tasks itself);
 - the conformance fixture's four outcomes;
 - byte-identical statements with AMEP's implementation (`test/vectors.test.mjs`, and `test/cross-check.test.mjs`, which is skipped when the dev dependency `@stafordtituss/amep` isn't installed). `npm run vectors` regenerates the vectors.

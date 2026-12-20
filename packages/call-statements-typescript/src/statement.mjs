@@ -52,12 +52,57 @@ export function hasNonIJsonNumber(v) {
   return (Array.isArray(v) ? v : Object.values(v)).some(hasNonIJsonNumber);
 }
 
+/** One reference token of a JSON Pointer (RFC 6901): "~" is written "~0" and "/" is written "~1". */
+const pointerToken = k => String(k).replaceAll("~", "~0").replaceAll("/", "~1");
+
+/** Sorts strings by UTF-16 code units, as JCS sorts member names: every implementation gets the same order. */
+export const byCodeUnits = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+
 /**
- * How a statement binds a call's arguments: `{ argsDigest }`, or `{ argsUnbound: "non_ijson_number" }` when the
- * arguments hold a number no digest can be shared over. The call is never failed for it.
+ * `args_unbound_paths`: the JSON Pointers (RFC 6901) of every number outside I-JSON in a parsed JSON value, sorted by
+ * UTF-16 code units and never the numbers themselves. Member names are used exactly as they arrived, never normalized,
+ * so the caller can recompute the same paths from the arguments it sent. `{ n: 2 ** 60, a: [1, 1e400] }` gives
+ * `["/a/1", "/n"]`.
  */
-export const argsBinding = args =>
-  hasNonIJsonNumber(args ?? {}) ? { argsUnbound: NON_IJSON_NUMBER } : { argsDigest: argsDigest(args ?? {}) };
+export function nonIJsonPaths(v, at = "", out = []) {
+  if (typeof v === "number") {
+    if (!Number.isFinite(v) || Math.abs(v) > Number.MAX_SAFE_INTEGER) out.push(at);
+  } else if (Array.isArray(v)) {
+    v.forEach((x, i) => nonIJsonPaths(x, `${at}/${i}`, out));
+  } else if (v !== null && typeof v === "object") {
+    for (const [k, x] of Object.entries(v)) nonIJsonPaths(x, `${at}/${pointerToken(k)}`, out);
+  }
+  return at === "" ? out.sort(byCodeUnits) : out;
+}
+
+/** True for a JSON Pointer (RFC 6901) to a member or element: "" or "/"-separated tokens, "~" only as "~0" or "~1". */
+export const isJsonPointer = p => typeof p === "string" && /^(?:\/(?:[^~/]|~[01])*)*$/u.test(p);
+
+/**
+ * True for a well-formed `args_unbound_paths`: a non-empty array of distinct JSON Pointers to members or elements
+ * (never the root, which is the arguments object), sorted by UTF-16 code units.
+ */
+export const isUnboundPaths = v => Array.isArray(v) && v.length > 0 &&
+  v.every((p, i) => isJsonPointer(p) && p !== "" && (i === 0 || byCodeUnits(v[i - 1], p) < 0));
+
+/**
+ * How a statement binds a call's arguments: `{ argsDigest }`, or `{ argsUnbound: "non_ijson_number", argsUnboundPaths }`
+ * when the arguments hold a number no digest can be shared over, with the JSON Pointer of each such number. The call
+ * is never failed for it.
+ */
+export function argsBinding(args) {
+  const paths = nonIJsonPaths(args ?? {});
+  return paths.length ? { argsUnbound: NON_IJSON_NUMBER, argsUnboundPaths: paths } : { argsDigest: argsDigest(args ?? {}) };
+}
+
+/**
+ * `effects_basis`, on a statement that says `completed` with `effect_count` 0: how the server knows there were no
+ * effects. Only `ledger_observed` is proof that none happened; the other two are claims by the server or the tool.
+ *   declared_readonly  the tool is registered with MCP's `readOnlyHint: true`: a declaration, made at registration
+ *   tool_affirmed      the tool affirmed during the call that it had none (`recordNoEffect()`): the tool's own word
+ *   ledger_observed    an effect ledger independent of the tool observed none (this implementation never signs it)
+ */
+export const EFFECTS_BASES = ["declared_readonly", "tool_affirmed", "ledger_observed"];
 
 // A decimal literal as sign + significant digits + exponent, so "1200.00" and "1.2e3" compare equal.
 function normDec(s) {
@@ -125,17 +170,27 @@ export const DISPOSITIONS = ["completed", "not_executed", "failed_after_effects"
  * @param {number} s.t             seconds since the epoch
  * @param {string} [s.argsDigest]  argsDigest(arguments as received)
  * @param {string} [s.argsUnbound] instead of argsDigest, "non_ijson_number" when the arguments can't be digested
+ * @param {string[]} [s.argsUnboundPaths] with argsUnbound: the JSON Pointers of the numbers outside I-JSON (nonIJsonPaths)
+ * @param {string} [s.effectsBasis] for completed with 0 only, and required there: one of EFFECTS_BASES
  * @param {string} [s.task]        the task identifier, only for a call run as a task
  */
-export function callStatementBody({ id, invocation, observedBy, disposition, effectCount, t, argsDigest, argsUnbound, task }) {
+export function callStatementBody({ id, invocation, observedBy, disposition, effectCount, t, argsDigest, argsUnbound,
+  argsUnboundPaths, effectsBasis, task }) {
   if (!DISPOSITIONS.includes(disposition)) throw new Error(`disposition must be one of ${DISPOSITIONS.join(", ")}; got ${JSON.stringify(disposition)}`);
   if (!Number.isSafeInteger(effectCount) || effectCount < 0) throw new Error("effectCount must be a non-negative integer");
   if (disposition === "not_executed" && effectCount !== 0) throw new Error("a not_executed call has no effects");
   if (argsUnbound !== undefined && (argsUnbound !== NON_IJSON_NUMBER || argsDigest !== undefined))
     throw new Error(`args_unbound is "${NON_IJSON_NUMBER}", and only without args_digest`);
+  if ((argsUnbound !== undefined) !== (argsUnboundPaths !== undefined) || (argsUnboundPaths !== undefined && !isUnboundPaths(argsUnboundPaths)))
+    throw new Error("args_unbound_paths comes with args_unbound, as sorted, distinct JSON Pointers");
+  const noEffects = disposition === "completed" && effectCount === 0;
+  if (noEffects !== (effectsBasis !== undefined) || (effectsBasis !== undefined && !EFFECTS_BASES.includes(effectsBasis)))
+    throw new Error(`effects_basis (${EFFECTS_BASES.join(", ")}) is required for completed with 0, and only there`);
   const body = { id, kind: "call_statement", invocation, observed_by: observedBy, disposition, effect_count: effectCount, t };
   if (argsDigest !== undefined) body.args_digest = argsDigest;
   if (argsUnbound !== undefined) body.args_unbound = argsUnbound;
+  if (argsUnboundPaths !== undefined) body.args_unbound_paths = [...argsUnboundPaths];
+  if (effectsBasis !== undefined) body.effects_basis = effectsBasis;
   if (task !== undefined) body.task = task;
   for (const [k, v] of Object.entries(body)) if (v === undefined || v === null) delete body[k];
   return body;

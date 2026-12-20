@@ -113,13 +113,14 @@ for (const era of ["legacy", "modern"]) {
       const gw = new StatementClient(client, observerKeys(observerKey));
       await gw.callTool("validate_only", { ticket_id: "4821" });
       await client.close();
-      assert.deepEqual(gw.outcome(gw.lastInvocationId), { established: true, disposition: "completed", effectCount: 0 });
+      assert.deepEqual(gw.outcome(gw.lastInvocationId), { established: true, disposition: "completed", effectCount: 0,
+        effectsBasis: "declared_readonly" });
     });
 
     test("a client that did not opt in gets no statement; the outcome is not established", async () => {
       const { gw, result, id } = await runUpdate({ era, wants: false });
       assert.equal(result._meta?.[CALL_STATEMENT_KEY], undefined);
-      assert.deepEqual(gw.outcome(id), { established: false, reason: "no statement returned" });
+      assert.deepEqual(gw.outcome(id), { established: false, reason: "no statement returned: unattested" });
     });
 
     test("a client advertising a revision the server doesn't know gets no statement", async () => {

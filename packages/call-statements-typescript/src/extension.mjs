@@ -8,15 +8,16 @@
 // execute with `recordEffect(...)`, on the execution path, as it happens. Around each call the middleware:
 //   1. digests the arguments exactly as the client sent them (the raw request, before schema validation). Arguments
 //      holding a number outside I-JSON (beyond +/-(2^53 - 1), or not finite) can't be digested the same way by every
-//      implementation: the statement then carries `args_unbound: "non_ijson_number"` instead of `args_digest`, and
-//      the call is never failed for it;
+//      implementation: the statement then carries `args_unbound: "non_ijson_number"` instead of `args_digest`, with
+//      `args_unbound_paths`, the JSON Pointer of each such number (never its value), and the call is never failed for it;
 //   2. signs one call statement: whether the call ran, how many effects it had, and that digest. "Nothing was
 //      executed" (not_executed) is signed only when the server knows the tool did not run: it refused before acting
 //      by throwing `NotExecuted`. A normal result with no effect recorded is `completed` with `effect_count` 0 only
-//      when the server knows the tool has no effects: the tool is registered with `readOnlyHint: true`, or it called
-//      `recordNoEffect()` during the call. Otherwise "nothing recorded" may mean "forgot to record", so the outcome
-//      is unknown and no statement is signed, as for an error result with nothing recorded (the SDK turns thrown
-//      errors into error results before middleware sees them);
+//      when the server knows the tool has no effects, and the statement says how it knows in `effects_basis`:
+//      `tool_affirmed` when the tool called `recordNoEffect()` during the call, else `declared_readonly` when it is
+//      registered with `readOnlyHint: true`. Neither is proof that nothing happened. Otherwise "nothing recorded" may
+//      mean "forgot to record", so the outcome is unknown and no statement is signed, as for an error result with
+//      nothing recorded (the SDK turns thrown errors into error results before middleware sees them);
 //   3. stores the statement before the result is returned, so a client whose response was lost can fetch it with
 //      resources/read at the advertised `receiptRecovery` URI;
 //   4. returns it in the result's `_meta` under `io.modelcontextprotocol/call-statement`.
@@ -179,7 +180,8 @@ export function callStatements({ observerKey, observedBy, keysUrl, receiptRecove
     if (!outcome) return undefined;   // unknown outcome: no statement signed, none stored (proposal, requirement 2)
     // `task` is inside the signature: a statement for one task can't serve another.
     const statement = observerKey.sign(callStatementBody({ id: `${observedBy}:c-${++counter}`, invocation: invocationId,
-      observedBy, disposition: outcome.disposition, effectCount: outcome.effectCount, t: now(), ...binding, task: taskId }));
+      observedBy, disposition: outcome.disposition, effectCount: outcome.effectCount, effectsBasis: outcome.effectsBasis,
+      t: now(), ...binding, task: taskId }));
     await store.put(invocationId, statement);   // persisted before the result leaves the server
     return statement;
   };
@@ -284,8 +286,10 @@ const newCall = (tool, readOnly) => ({ tool, readOnly, effects: [], refused: fal
  * - Effects recorded: `completed`, or `failed_after_effects` for an error result, with their count.
  * - Nothing recorded and the tool refused before acting (`NotExecuted`): `not_executed`. Only a refusal is signed
  *   as "nothing ran": a tool that ran and forgot `recordEffect` must never get a signed claim that nothing ran.
- * - Nothing recorded, a normal result, and the server knows the tool has no effects (`readOnlyHint: true`, or
- *   `recordNoEffect()` during the call): `completed` with 0.
+ * - Nothing recorded, a normal result, and the server knows the tool has no effects: `completed` with 0, and
+ *   `effectsBasis` says how it knows. `tool_affirmed` when the tool called `recordNoEffect()` during the call (its
+ *   own word, about this call), else `declared_readonly` when it is registered with `readOnlyHint: true` (a hint,
+ *   given at registration). This implementation has no independent effect ledger, so it never says `ledger_observed`.
  * - Anything else (an error result, or a normal result with no such knowledge): unknown.
  */
 export function dispositionOf(call, result) {
@@ -293,7 +297,8 @@ export function dispositionOf(call, result) {
   const failed = result?.isError === true;
   if (count > 0) return { disposition: failed ? "failed_after_effects" : "completed", effectCount: count };
   if (call.refused) return { disposition: "not_executed", effectCount: 0 };
-  if (!failed && (call.readOnly || call.noEffect)) return { disposition: "completed", effectCount: 0 };
+  if (!failed && call.noEffect) return { disposition: "completed", effectCount: 0, effectsBasis: "tool_affirmed" };
+  if (!failed && call.readOnly) return { disposition: "completed", effectCount: 0, effectsBasis: "declared_readonly" };
   return undefined;
 }
 

@@ -3,6 +3,6 @@ export * from "./extension.mjs";
 export * from "./client.mjs";
 export * from "./keys.mjs";
 export {
-  DISPOSITIONS, SIG_CONTEXT, MalformedJson, SigningKey, argsDigest, callStatementBody, ed25519StrictOk, jcs, parseStrict,
-  sha256Hex, signingInput, verifySignature,
+  DISPOSITIONS, NON_IJSON_NUMBER, SIG_CONTEXT, MalformedJson, SigningKey, argsBinding, argsDigest, callStatementBody,
+  ed25519StrictOk, hasNonIJsonNumber, jcs, parseStrict, sha256Hex, signingInput, verifySignature,
 } from "./statement.mjs";

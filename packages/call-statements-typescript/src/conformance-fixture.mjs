@@ -28,7 +28,7 @@ import {
 } from "@modelcontextprotocol/server";
 import { SigningKey } from "./statement.mjs";
 import { z } from "zod";
-import { NotExecuted, callStatements, recordEffect } from "./extension.mjs";
+import { NotExecuted, callStatements, recordEffect, recordNoEffect } from "./extension.mjs";
 import { jwkSet, toJwk } from "./keys.mjs";
 
 export const FIXTURE_TOOL = "call_statements_conformance_fixture";
@@ -60,6 +60,7 @@ export function conformanceFixture({ origin, observerKey = SigningKey.generate("
           return { isError: true, content: [{ type: "text", text: "downstream system crashed; outcome unknown" }] };
         default:
           act();
+          if (n === 0) recordNoEffect();   // the fixture knows it executed nothing: completed with 0
           return { content: [{ type: "text", text: `completed with ${n} effect(s)` }] };
       }
     });

@@ -37,6 +37,28 @@ export const sha256Hex = text => createHash("sha256").update(text, "utf8").diges
  */
 export const argsDigest = args => sha256Hex(jcs(args ?? {}));
 
+/** The `args_unbound` reason for arguments that hold a number outside the I-JSON range. */
+export const NON_IJSON_NUMBER = "non_ijson_number";
+
+/**
+ * True when a parsed JSON value holds, anywhere, a number that isn't a finite IEEE 754 double within
+ * +/-(2^53 - 1): for example 2^53 + 1, 1e21, or 1e400 (which parses to Infinity). Such a number canonicalizes
+ * differently across implementations (AMEP spec 12.1, "Number range"), so no digest over it can be shared. Every
+ * double beyond 2^53 is an integer, so the bound applies to every number; a fraction like 1.5 is fine.
+ */
+export function hasNonIJsonNumber(v) {
+  if (typeof v === "number") return !Number.isFinite(v) || Math.abs(v) > Number.MAX_SAFE_INTEGER;
+  if (v === null || typeof v !== "object") return false;
+  return (Array.isArray(v) ? v : Object.values(v)).some(hasNonIJsonNumber);
+}
+
+/**
+ * How a statement binds a call's arguments: `{ argsDigest }`, or `{ argsUnbound: "non_ijson_number" }` when the
+ * arguments hold a number no digest can be shared over. The call is never failed for it.
+ */
+export const argsBinding = args =>
+  hasNonIJsonNumber(args ?? {}) ? { argsUnbound: NON_IJSON_NUMBER } : { argsDigest: argsDigest(args ?? {}) };
+
 // A decimal literal as sign + significant digits + exponent, so "1200.00" and "1.2e3" compare equal.
 function normDec(s) {
   const m = /^(-?)(\d+)(?:\.(\d+))?(?:[eE]([+-]?\d+))?$/.exec(s);
@@ -102,14 +124,18 @@ export const DISPOSITIONS = ["completed", "not_executed", "failed_after_effects"
  * @param {number} s.effectCount   how many effects the call executed
  * @param {number} s.t             seconds since the epoch
  * @param {string} [s.argsDigest]  argsDigest(arguments as received)
+ * @param {string} [s.argsUnbound] instead of argsDigest, "non_ijson_number" when the arguments can't be digested
  * @param {string} [s.task]        the task identifier, only for a call run as a task
  */
-export function callStatementBody({ id, invocation, observedBy, disposition, effectCount, t, argsDigest, task }) {
+export function callStatementBody({ id, invocation, observedBy, disposition, effectCount, t, argsDigest, argsUnbound, task }) {
   if (!DISPOSITIONS.includes(disposition)) throw new Error(`disposition must be one of ${DISPOSITIONS.join(", ")}; got ${JSON.stringify(disposition)}`);
   if (!Number.isSafeInteger(effectCount) || effectCount < 0) throw new Error("effectCount must be a non-negative integer");
   if (disposition === "not_executed" && effectCount !== 0) throw new Error("a not_executed call has no effects");
+  if (argsUnbound !== undefined && (argsUnbound !== NON_IJSON_NUMBER || argsDigest !== undefined))
+    throw new Error(`args_unbound is "${NON_IJSON_NUMBER}", and only without args_digest`);
   const body = { id, kind: "call_statement", invocation, observed_by: observedBy, disposition, effect_count: effectCount, t };
   if (argsDigest !== undefined) body.args_digest = argsDigest;
+  if (argsUnbound !== undefined) body.args_unbound = argsUnbound;
   if (task !== undefined) body.task = task;
   for (const [k, v] of Object.entries(body)) if (v === undefined || v === null) delete body[k];
   return body;

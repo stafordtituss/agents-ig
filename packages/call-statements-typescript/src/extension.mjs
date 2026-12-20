@@ -6,12 +6,17 @@
 // `ctx.capability(...)`, registers statement recovery as a resource template (unless turned off), and wraps
 // `tools/call` with `ctx.use(...)`. Tools stay plain `mcp.registerTool` tools; they report each effect they actually
 // execute with `recordEffect(...)`, on the execution path, as it happens. Around each call the middleware:
-//   1. digests the arguments exactly as the client sent them (the raw request, before schema validation);
+//   1. digests the arguments exactly as the client sent them (the raw request, before schema validation). Arguments
+//      holding a number outside I-JSON (beyond +/-(2^53 - 1), or not finite) can't be digested the same way by every
+//      implementation: the statement then carries `args_unbound: "non_ijson_number"` instead of `args_digest`, and
+//      the call is never failed for it;
 //   2. signs one call statement: whether the call ran, how many effects it had, and that digest. "Nothing was
-//      executed" (not_executed) is signed only when it is known: the call returned a normal result with no effect
-//      recorded, or the tool refused before acting by throwing `NotExecuted`. An error result with nothing recorded may
-//      come from a tool that acted without recording it (the SDK turns thrown errors into error results before
-//      middleware sees them), so its outcome is unknown and no statement is signed;
+//      executed" (not_executed) is signed only when the server knows the tool did not run: it refused before acting
+//      by throwing `NotExecuted`. A normal result with no effect recorded is `completed` with `effect_count` 0 only
+//      when the server knows the tool has no effects: the tool is registered with `readOnlyHint: true`, or it called
+//      `recordNoEffect()` during the call. Otherwise "nothing recorded" may mean "forgot to record", so the outcome
+//      is unknown and no statement is signed, as for an error result with nothing recorded (the SDK turns thrown
+//      errors into error results before middleware sees them);
 //   3. stores the statement before the result is returned, so a client whose response was lost can fetch it with
 //      resources/read at the advertised `receiptRecovery` URI;
 //   4. returns it in the result's `_meta` under `io.modelcontextprotocol/call-statement`.
@@ -31,7 +36,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomBytes } from "node:crypto";
 import { ProtocolError, ProtocolErrorCode, ResourceTemplate } from "@modelcontextprotocol/server";
-import { argsDigest, callStatementBody } from "./statement.mjs";
+import { argsBinding, callStatementBody } from "./statement.mjs";
 
 export const EXTENSION_ID = "io.modelcontextprotocol/call-statements";
 export const INVOCATION_ID_KEY = "io.modelcontextprotocol/invocation-id";
@@ -81,6 +86,17 @@ const recording = new AsyncLocalStorage();
 export function recordEffect(...detail) {
   const call = recording.getStore();
   if (call) call.effects.push(detail);
+}
+
+/**
+ * Called by a tool, during the call, to affirm that the call has no effects (a lookup, a validation, a dry run).
+ * Without it, or the tool's `readOnlyHint: true` annotation, a normal result with nothing recorded gets no statement:
+ * the server can't tell "had no effects" from "forgot to record them". Effects recorded in the same call are a tool
+ * bug: the effects are signed, and the extension reports it.
+ */
+export function recordNoEffect() {
+  const call = recording.getStore();
+  if (call) call.noEffect = true;
 }
 
 /**
@@ -140,9 +156,11 @@ const wantsStatements = s => !!(s && typeof s === "object" && s.revision === REV
  *   `receiptRecovery` from the settings
  * @param {object} [o.store]     statement store with async put(id, statement) / get(id); in memory by default
  * @param {() => number} [o.now] seconds since the epoch, for `t` (default: the system clock)
+ * @param {(message: string, detail: object) => void} [o.report] told about tool bugs, such as effects recorded in a
+ *   call that also affirmed it had none (default: console.warn)
  */
 export function callStatements({ observerKey, observedBy, keysUrl, receiptRecovery = true, store = new MemoryStatementStore(),
-  now = () => Math.floor(Date.now() / 1000) }) {
+  now = () => Math.floor(Date.now() / 1000), report = (message, detail) => console.warn(`call-statements: ${message}`, detail) }) {
   if (!observerKey?.roles?.includes("observer")) throw new Error("observerKey must hold the observer role");
   if (typeof observerKey.publicEntry !== "function" || observerKey.publicEntry().alg !== "Ed25519")
     throw new Error("observerKey must be an Ed25519 key: this implementation signs with Ed25519 only");
@@ -153,17 +171,15 @@ export function callStatements({ observerKey, observedBy, keysUrl, receiptRecove
   // task id -> the call that created it, until the task's statement is signed.
   const accepted = new Map(), pending = new Map();
   // Signs and stores one statement, or returns undefined when the outcome is unknown (proposal, requirement 2).
-  const mint = async (invocationId, digest, call, result, taskId) => {
-    const count = call.effects.length;
-    const failed = result?.isError === true;
-    // "No effect recorded" means "no effect occurred" only for a normal result, or a refusal before acting.
-    // An error result with nothing recorded may hide an effect the tool didn't record: the outcome is unknown,
-    // so no statement is signed (proposal, requirement 2), and none is stored.
-    if (count === 0 && failed && !call.refused) return undefined;
-    const disposition = count === 0 ? "not_executed" : failed ? "failed_after_effects" : "completed";
+  const mint = async (invocationId, binding, call, result, taskId) => {
+    const outcome = dispositionOf(call, result);
+    if (call.noEffect && call.effects.length > 0)
+      report("a tool recorded effects and also affirmed it had none; the effects are signed",
+        { invocation: invocationId, tool: call.tool, effectCount: call.effects.length });
+    if (!outcome) return undefined;   // unknown outcome: no statement signed, none stored (proposal, requirement 2)
     // `task` is inside the signature: a statement for one task can't serve another.
     const statement = observerKey.sign(callStatementBody({ id: `${observedBy}:c-${++counter}`, invocation: invocationId,
-      observedBy, disposition, effectCount: count, t: now(), argsDigest: digest, task: taskId }));
+      observedBy, disposition: outcome.disposition, effectCount: outcome.effectCount, t: now(), ...binding, task: taskId }));
     await store.put(invocationId, statement);   // persisted before the result leaves the server
     return statement;
   };
@@ -185,15 +201,27 @@ export function callStatements({ observerKey, observedBy, keysUrl, receiptRecove
     async runTask(taskId, work) {
       const created = pending.get(taskId);
       if (!created) return work();
-      const call = { effects: [], refused: false };
+      const call = newCall(created.tool, created.readOnly);
       let result;
       try { result = await recording.run(call, work); }
       catch (e) { result = { isError: true, content: [{ type: "text", text: String(e?.message ?? e) }] }; }
       pending.delete(taskId);
-      return withStatement(result, await mint(created.invocationId, created.argsDigest, call, result, taskId));
+      return withStatement(result, await mint(created.invocationId, created.binding, call, result, taskId));
     },
     setup(ctx) {
       ctx.capability(settings);
+      // The tools' own registrations, to read MCP's `readOnlyHint` annotation: the server's declaration that a tool
+      // has no effects. Kept as the handles registerTool returns, so a later `update({ annotations })` counts.
+      const tools = new Map();
+      if (typeof ctx.mcp?.registerTool === "function") {
+        const register = ctx.mcp.registerTool.bind(ctx.mcp);
+        ctx.mcp.registerTool = (name, config, cb) => {
+          const handle = register(name, config, cb);
+          tools.set(name, handle);
+          return handle;
+        };
+      }
+      const readOnly = name => tools.get(name)?.annotations?.readOnlyHint === true;
       // Recovery through the existing resources/read method: no new protocol method. Invocation ids are
       // unguessable (128 random bits), the resources are never listed, and a statement carries a digest of the
       // arguments, never the arguments.
@@ -213,36 +241,60 @@ export function callStatements({ observerKey, observedBy, keysUrl, receiptRecove
         if (!optedIn) return next(request, requestCtx);
 
         // The raw arguments, as the client sent them, before any defaults are applied.
-        const digest = argsDigest(params.arguments ?? {});
+        const binding = argsBinding(params.arguments ?? {});
+        // What a repeat of this invocation id must match. Unbound arguments still have to be the same arguments.
+        const sameArgs = binding.argsDigest ?? `unbound:${JSON.stringify(params.arguments ?? {})}`;
+        const tool = params.name;
 
         if (params.task && typeof params.task === "object") {
           // One task per invocation (proposal, Composition with Tasks, item 5).
           const prior = accepted.get(invocationId);
           if (prior) {
-            if (prior.argsDigest !== digest)
+            if (prior.sameArgs !== sameArgs)
               throw new ProtocolError(ProtocolErrorCode.InvalidParams, "this invocation id was already accepted with different arguments");
             return prior.response;   // the existing task, never a second one
           }
-          const direct = { effects: [], refused: false };
+          const direct = newCall(tool, readOnly(tool));
           const response = Promise.resolve(recording.run(direct, () => next(request, requestCtx)));
-          accepted.set(invocationId, { argsDigest: digest, response });   // set before awaiting, so concurrent repeats wait for it
+          accepted.set(invocationId, { sameArgs, response });   // set before awaiting, so concurrent repeats wait for it
           let result;
           try { result = await response; } catch (e) { accepted.delete(invocationId); throw e; }
           const taskId = result?.task?.taskId;
           if (typeof taskId === "string") {
-            pending.set(taskId, { invocationId, argsDigest: digest });
+            pending.set(taskId, { invocationId, binding, tool, readOnly: readOnly(tool) });
             return result;   // the response that creates a task carries no statement
           }
           accepted.delete(invocationId);   // the server ran it directly: no task was created, so sign as for any call
-          return withStatement(result, await mint(invocationId, digest, direct, result));
+          return withStatement(result, await mint(invocationId, binding, direct, result));
         }
 
-        const call = { effects: [], refused: false };
+        const call = newCall(tool, readOnly(tool));
         const result = await recording.run(call, () => next(request, requestCtx));
-        return withStatement(result, await mint(invocationId, digest, call, result));
+        return withStatement(result, await mint(invocationId, binding, call, result));
       });
     },
   };
+}
+
+/** A call in progress. `readOnly`: the tool is registered with `readOnlyHint: true`. */
+const newCall = (tool, readOnly) => ({ tool, readOnly, effects: [], refused: false, noEffect: false });
+
+/**
+ * What a call's statement says, or undefined when its outcome is unknown and no statement may be signed.
+ * - Effects recorded: `completed`, or `failed_after_effects` for an error result, with their count.
+ * - Nothing recorded and the tool refused before acting (`NotExecuted`): `not_executed`. Only a refusal is signed
+ *   as "nothing ran": a tool that ran and forgot `recordEffect` must never get a signed claim that nothing ran.
+ * - Nothing recorded, a normal result, and the server knows the tool has no effects (`readOnlyHint: true`, or
+ *   `recordNoEffect()` during the call): `completed` with 0.
+ * - Anything else (an error result, or a normal result with no such knowledge): unknown.
+ */
+export function dispositionOf(call, result) {
+  const count = call.effects.length;
+  const failed = result?.isError === true;
+  if (count > 0) return { disposition: failed ? "failed_after_effects" : "completed", effectCount: count };
+  if (call.refused) return { disposition: "not_executed", effectCount: 0 };
+  if (!failed && (call.readOnly || call.noEffect)) return { disposition: "completed", effectCount: 0 };
+  return undefined;
 }
 
 // ---- client side ----

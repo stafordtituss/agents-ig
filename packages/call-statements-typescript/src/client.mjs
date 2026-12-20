@@ -7,7 +7,7 @@
 // the check records "unsupported algorithm" and the call's outcome is not established, as if no statement had come.
 import { CALL_STATEMENT_KEY, INVOCATION_ID_KEY, newInvocationId, statementSettings } from "./extension.mjs";
 import { ED25519, SUPPORTED_ALGS, keySetFromJwks } from "./keys.mjs";
-import { DISPOSITIONS, argsDigest as digestOf, parseStrict, verifySignature } from "./statement.mjs";
+import { DISPOSITIONS, NON_IJSON_NUMBER, argsDigest as digestOf, hasNonIJsonNumber, parseStrict, verifySignature } from "./statement.mjs";
 
 /** The outcome of a call for which no statement was accepted. */
 export const NOT_ESTABLISHED = "not_established";
@@ -29,8 +29,13 @@ export async function fetchKeySet(url, { fetch = globalThis.fetch } = {}) {
 const fail = (step, reason) => ({ evidence: false, step, reason });
 
 /**
- * Check a call statement in the proposal's four steps. Returns `{ evidence: true, disposition, effectCount }`, or
- * `{ evidence: false, step, reason }` saying why it is not evidence.
+ * Check a call statement in the proposal's four steps. Returns `{ evidence: true, disposition, effectCount,
+ * argumentsBound }`, or `{ evidence: false, step, reason }` saying why it is not evidence.
+ *
+ * `argumentsBound` is false when the statement carries `args_unbound: "non_ijson_number"` instead of `args_digest`
+ * and the arguments this client sent do hold such a number: the binding to the arguments is not established, which
+ * is never a mismatch. If the arguments sent hold no such number, the server received other arguments than were sent,
+ * so it fails step 2 like a digest that differs.
  *
  * @param {object} statement  the statement as received
  * @param {object} o
@@ -39,14 +44,22 @@ const fail = (step, reason) => ({ evidence: false, step, reason });
  * @param {string} [o.argsDigest]  or their digest, already computed
  * @param {object} o.keys          the server's key set (from fetchKeySet), indexed by kid
  */
-export function checkStatement(statement, { invocationId, args, argsDigest = digestOf(args ?? {}), keys }) {
+export function checkStatement(statement, { invocationId, args, argsDigest, keys }) {
   const s = statement;
   if (!s || typeof s !== "object" || Array.isArray(s) || s.kind !== "call_statement" || !s.proof || typeof s.proof !== "object")
     return fail(0, "malformed statement");
+  if ("args_unbound" in s && (s.args_unbound !== NON_IJSON_NUMBER || "args_digest" in s)) return fail(0, "malformed statement");
   // 1. It is for this call.
   if (s.invocation !== invocationId) return fail(1, "bound to another invocation");
   // 2. It is for these arguments.
-  if (s.args_digest !== argsDigest) return fail(2, "arguments differ from those sent (args_digest)");
+  const sentUnbound = argsDigest === undefined && hasNonIJsonNumber(args ?? {});
+  let argumentsBound = true;
+  if ("args_unbound" in s) {
+    if (argsDigest !== undefined || !sentUnbound) return fail(2, "arguments differ from those sent (args_unbound)");
+    argumentsBound = false;
+  } else if (sentUnbound || s.args_digest !== (argsDigest ?? digestOf(args ?? {}))) {
+    return fail(2, "arguments differ from those sent (args_digest)");
+  }
   // 3. It is signed by a usable observer key of the server, with the algorithm that key declares.
   const key = keys?.[s.proof.kid];
   const alg = s.proof.alg;
@@ -63,7 +76,7 @@ export function checkStatement(statement, { invocationId, args, argsDigest = dig
   if (!DISPOSITIONS.includes(s.disposition)) return fail(4, `unknown disposition ${s.disposition}`);
   if (!Number.isSafeInteger(s.effect_count) || s.effect_count < 0) return fail(4, "effect_count is not a non-negative integer");
   if (s.disposition === "not_executed" && s.effect_count !== 0) return fail(4, "not_executed with a non-zero effect_count");
-  return { evidence: true, disposition: s.disposition, effectCount: s.effect_count };
+  return { evidence: true, disposition: s.disposition, effectCount: s.effect_count, argumentsBound };
 }
 
 /**
@@ -151,7 +164,8 @@ export class StatementClient {
     const check = checkStatement(statement, { invocationId, args: this.args.get(invocationId), keys: this.serverKeys });
     if (check.evidence) {
       if (!this.statements.some(s => s.id === statement.id)) this.statements.push(statement);
-      this.outcomes.set(invocationId, { established: true, disposition: check.disposition, effectCount: check.effectCount });
+      this.outcomes.set(invocationId, { established: true, disposition: check.disposition, effectCount: check.effectCount,
+        ...(check.argumentsBound ? {} : { argumentsBound: false }) });
       return true;
     }
     // A statement that fails only step 2 is genuine and for this call, but covers other arguments: not evidence of

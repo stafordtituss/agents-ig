@@ -6,7 +6,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { SigningKey, verifySignature } from "../src/statement.mjs";
-import { callStatements, recordEffect, NotExecuted, EXTENSION_ID, INVOCATION_ID_KEY, CALL_STATEMENT_KEY, REVISION, newInvocationId }
+import { callStatements, recordEffect, recordNoEffect, NotExecuted, EXTENSION_ID, INVOCATION_ID_KEY, CALL_STATEMENT_KEY, REVISION, newInvocationId }
   from "../src/extension.mjs";
 
 function harness() {
@@ -55,10 +55,10 @@ test("the statement outlives the task: recoverable by invocation id", async () =
   const h = harness();
   const id = newInvocationId();
   const { task } = await h.call(id, { ticket_id: "4821" });
-  await h.ext.runTask(task.taskId, async () => ({ content: [] }));
+  await h.ext.runTask(task.taskId, async () => { recordNoEffect(); return { content: [] }; });
   const stored = await h.ext.store.get(id);
   assert.equal(stored.task, task.taskId);
-  assert.equal(stored.disposition, "not_executed");
+  assert.deepEqual([stored.disposition, stored.effect_count], ["completed", 0]);
 });
 
 test("a repeated invocation id returns the existing task and never creates a second one", async () => {
@@ -112,9 +112,31 @@ test("a direct call (no task) never carries task, and repeats are not deduplicat
   const h = harness();
   const id = newInvocationId();
   let runs = 0;
-  const direct = async () => { runs++; return { content: [] }; };
+  const direct = async () => { runs++; recordNoEffect(); return { content: [] }; };
   const r = await h.call(id, { ticket_id: "4821" }, direct, null);
   await h.call(id, { ticket_id: "4821" }, direct, null);
   assert.equal("task" in r._meta[CALL_STATEMENT_KEY], false);
   assert.equal(runs, 2, "item 5 applies to task creation only; a lost direct response is recovered with resources/read");
+});
+
+test("a task whose work ran and recorded nothing, with no affirmation, gets no statement", async () => {
+  const h = harness();
+  const id = newInvocationId();
+  const { task } = await h.call(id, { ticket_id: "4821" });
+  const r = await h.ext.runTask(task.taskId, async () => ({ content: [] }));
+  assert.equal(r._meta?.[CALL_STATEMENT_KEY], undefined);
+  assert.equal(await h.ext.store.get(id), undefined);
+});
+
+test("a task whose arguments hold a number outside I-JSON: signed with args_unbound, repeats still compared", async () => {
+  const h = harness();
+  const id = newInvocationId();
+  const { task } = await h.call(id, { amount: 2 ** 53 + 2 });
+  const final = await h.ext.runTask(task.taskId, async () => { recordEffect("ledger.post", "ledger/1"); return { content: [] }; });
+  const s = final._meta[CALL_STATEMENT_KEY];
+  assert.deepEqual([s.args_unbound, "args_digest" in s, s.task], ["non_ijson_number", false, task.taskId]);
+  assert.ok(h.verifies(s));
+  const again = await h.call(id, { amount: 2 ** 53 + 2 });
+  assert.equal(again.task.taskId, task.taskId);
+  await assert.rejects(h.call(id, { amount: 2 ** 53 + 4 }), /different arguments/);
 });

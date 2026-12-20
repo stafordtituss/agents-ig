@@ -107,13 +107,13 @@ for (const era of ["legacy", "modern"]) {
       assert.deepEqual(gw.outcome(id), { established: true, disposition: "completed", effectCount: 1 });
     });
 
-    test("a tool that executes nothing gets a signed not_executed statement", async () => {
+    test("a read-only tool (readOnlyHint) that executes nothing gets a signed completed statement with 0 effects", async () => {
       const { factory, observerKey } = ticketServer();
       const client = await connect(factory, { era });
       const gw = new StatementClient(client, observerKeys(observerKey));
       await gw.callTool("validate_only", { ticket_id: "4821" });
       await client.close();
-      assert.deepEqual(gw.outcome(gw.lastInvocationId), { established: true, disposition: "not_executed", effectCount: 0 });
+      assert.deepEqual(gw.outcome(gw.lastInvocationId), { established: true, disposition: "completed", effectCount: 0 });
     });
 
     test("a client that did not opt in gets no statement; the outcome is not established", async () => {

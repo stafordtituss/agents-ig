@@ -6,12 +6,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { SigningKey, verifySignature } from "../src/statement.mjs";
-import { callStatements, recordEffect, recordNoEffect, NotExecuted, EXTENSION_ID, INVOCATION_ID_KEY, CALL_STATEMENT_KEY, REVISION, newInvocationId }
+import { callStatements, recordEffect, recordNoEffect, NotExecuted, EXTENSION_ID, INVOCATION_ID_KEY, CALL_STATEMENT_KEY, REVISION, newInvocationId,
+  currentTaskHandle, taskIdOf, SNAPSHOT_KEY }
   from "../src/extension.mjs";
 
-function harness() {
+function harness({ taskStore } = {}) {
   const observerKey = SigningKey.generate("tasks-observer-1");
-  const ext = callStatements({ observerKey, observedBy: "server:tasks.example", keysUrl: "https://tasks.example/keys" });
+  const ext = callStatements({ observerKey, observedBy: "server:tasks.example", keysUrl: "https://tasks.example/keys",
+    ...(taskStore ? { taskStore } : {}) });
   let middleware;
   ext.setup({
     capability() {},
@@ -139,4 +141,54 @@ test("a task whose arguments hold a number outside I-JSON: signed with args_unbo
   const again = await h.call(id, { amount: 2 ** 53 + 2 });
   assert.equal(again.task.taskId, task.taskId);
   await assert.rejects(h.call(id, { amount: 2 ** 53 + 4 }), /different arguments/);
+});
+
+// From Maxim Frolov's run on SDK 2.6.0 (agents-ig#31): a repeat after the task completed returned the task's
+// creation-time status, `working`, and only the next tasks/get showed `completed`.
+test("a repeat after completion returns the creation-time handle, and names it, when no task store is given", async () => {
+  const h = harness();
+  const id = newInvocationId();
+  const first = await h.call(id, { ticket_id: "4821" });
+  await h.ext.runTask(first.task.taskId, async () => { recordEffect("tickets.update", "tickets/4821"); return { content: [] }; });
+  const again = await h.call(id, { ticket_id: "4821" });
+  assert.equal(again.task.taskId, first.task.taskId);
+  assert.equal(again.task.status, "working", "the snapshot from creation: the client learns the current status with tasks/get");
+  assert.equal(again._meta[SNAPSHOT_KEY].status, "working");
+  assert.ok(Date.parse(again._meta[SNAPSHOT_KEY].as_of) <= Date.now(), "as_of: when the server recorded the creation-time handle");
+  assert.equal(first._meta?.[SNAPSHOT_KEY], undefined);
+  assert.equal(h.created(), 1);
+});
+
+test("a repeat after completion returns status completed when the task store is given", async () => {
+  const done = new Set(), lookups = [];
+  const taskStore = { async get(taskId, access) {
+    lookups.push({ taskId, access });
+    return { taskId, status: done.has(taskId) ? "completed" : "working", lastUpdatedAt: done.has(taskId) ? "2026-12-12T00:00:05Z" : "2026-12-12T00:00:00Z" };
+  } };
+  const h = harness({ taskStore });
+  const id = newInvocationId();
+  const first = await h.call(id, { ticket_id: "4821" });
+  assert.equal((await h.call(id, { ticket_id: "4821" })).task.status, "working");
+  await h.ext.runTask(first.task.taskId, async () => { recordEffect("tickets.update", "tickets/4821"); return { content: [] }; });
+  done.add(first.task.taskId);
+  const again = await h.call(id, { ticket_id: "4821" });
+  assert.equal(again.task.taskId, first.task.taskId);
+  assert.equal(again.task.status, "completed");
+  assert.equal(again.task.lastUpdatedAt, "2026-12-12T00:00:05Z");
+  assert.equal(again.task.createdAt, first.task.createdAt);
+  assert.equal(again._meta?.[CALL_STATEMENT_KEY], undefined, "a task handle is never signed");
+  assert.equal(again._meta[SNAPSHOT_KEY].status, "completed", "the answer names the state it reports");
+  assert.deepEqual(lookups.at(-1), { taskId: first.task.taskId, access: { principal: undefined } });
+  assert.equal(h.created(), 1);
+});
+
+test("currentTaskHandle keeps the creation-time handle, named, when the store doesn't return the task", async () => {
+  const nested = { task: { taskId: "t-1", status: "working", createdAt: "x", ttl: 1 } };
+  const snapshot = { ...nested, _meta: { [SNAPSHOT_KEY]: { status: "working", as_of: "x" } } };
+  assert.deepEqual(await currentTaskHandle(nested, { taskStore: { get: async () => undefined } }), snapshot, "as_of falls back to createdAt");
+  assert.deepEqual(await currentTaskHandle(nested, { taskStore: { get: async () => { throw new Error("down"); } } }), snapshot);
+  const flat = { resultType: "task", taskId: "t-3", status: "working", statusMessage: "starting", createdAt: "x", lastUpdatedAt: "x", ttlMs: null };
+  assert.equal(taskIdOf(flat), "t-3");
+  assert.deepEqual(await currentTaskHandle(flat, { taskStore: { get: async () => ({ taskId: "t-3", status: "failed", lastUpdatedAt: "y" }) }, now: () => "n" }),
+    { resultType: "task", taskId: "t-3", status: "failed", createdAt: "x", lastUpdatedAt: "y", ttlMs: null, _meta: { [SNAPSHOT_KEY]: { status: "failed", as_of: "n" } } });
 });

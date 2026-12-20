@@ -111,6 +111,8 @@ const final = await statements.runTask(taskId, async () => {
 
 A thrown `NotExecuted` ends the task as `not_executed`. Any other throw ends it with no statement.
 
+A repeat of an accepted invocation id returns the task handle, never the result. Without a task store, that's the handle from creation time, so its `status` can be stale: a repeat after the task completed still says `working`, and the client learns the current status with `tasks/get`. Pass `taskStore` (anything with `get(taskId, { principal })`, such as SDK 2.6.0's `TaskStore`) and the repeat carries the task's current `status`, `statusMessage` and `lastUpdatedAt`. `taskPrincipal` sets the principal, by default the OAuth client id with the token subject, as the SDK's Tasks extension reads it. A task the store doesn't return, or a store that throws, leaves the creation-time handle. Either way the answer names the state it reports, in `_meta["io.modelcontextprotocol/snapshot"]` as `{ status, as_of }`: `as_of` is when the server recorded the creation-time handle, or when it read the store for this answer, so "working when created" is never read as "working now". Found by Maxim Frolov on SDK 2.6.0 (agents-ig#31); naming the state was Brandon's (Voicescape) pin.
+
 ## Client
 
 ```js
@@ -160,12 +162,12 @@ Both pass 27 of 27 checks. (`--force` because an extension scenario is not on th
 npm test
 ```
 
-115 tests. They run real MCP sessions on both protocol eras (`initialize`, and `2026-07-28` with `server/discover`), over in-memory, HTTP and stdio transports, and cover:
+118 tests. They run real MCP sessions on both protocol eras (`initialize`, and `2026-07-28` with `server/discover`), over in-memory, HTTP and stdio transports, and cover:
 - the key set and each step of checking a statement, including an ML-DSA-65 statement, which is not evidence;
 - recovery, and the cases where it fails;
 - the failure window between an effect and `recordEffect`;
 - when a call with no effect recorded is signed (`readOnlyHint`, `recordNoEffect()`, a refusal, or nothing) and its `effects_basis`, and arguments holding a number outside I-JSON (`args_unbound`, `args_unbound_paths`, and a rewrite that moves a big number);
-- calls run as tasks (`test/tasks.test.mjs` drives the middleware directly, since the SDK runs no tasks itself);
+- calls run as tasks, including a repeat after completion with and without `taskStore` (`test/tasks.test.mjs` drives the middleware directly, since the SDK runs no tasks itself);
 - the conformance fixture's four outcomes;
 - byte-identical statements with AMEP's implementation (`test/vectors.test.mjs`, and `test/cross-check.test.mjs`, which is skipped when the dev dependency `@stafordtituss/amep` isn't installed). `npm run vectors` regenerates the vectors.
 

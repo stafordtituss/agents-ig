@@ -1,4 +1,4 @@
-// The MCP extension `io.modelcontextprotocol/call-statements` (revision 0.5, modelcontextprotocol/agents-ig#31), on
+// The MCP extension `io.modelcontextprotocol/call-statements` (revision 0.6, modelcontextprotocol/agents-ig#31), on
 // the MCP TypeScript SDK's extension API (`{ id, setup(ctx) }`, typescript-sdk#2820). The call statement is AMEP's
 // (Agentic Mandate Evidence Protocol, spec 5.14; https://github.com/stafordtituss/amep), where the extension started.
 //
@@ -21,7 +21,7 @@
 //   3. stores the statement before the result is returned, so a client whose response was lost can fetch it with
 //      resources/read at the advertised `receiptRecovery` URI;
 //   4. returns it in the result's `_meta` under `io.modelcontextprotocol/call-statement`.
-// It does so only when the client advertised revision 0.5 with `wantsReceipts: true`, and the request carries an
+// It does so only when the client advertised revision 0.6 with `wantsReceipts: true`, and the request carries an
 // invocation id under `io.modelcontextprotocol/invocation-id`.
 //
 // Calls run as tasks (proposal, "Composition with Tasks"). A task-augmented `tools/call` (params.task) gets no statement
@@ -43,7 +43,7 @@ export const EXTENSION_ID = "io.modelcontextprotocol/call-statements";
 export const INVOCATION_ID_KEY = "io.modelcontextprotocol/invocation-id";
 export const CALL_STATEMENT_KEY = "io.modelcontextprotocol/call-statement";
 export const CLIENT_CAPABILITIES_KEY = "io.modelcontextprotocol/clientCapabilities";
-export const REVISION = "0.5";
+export const REVISION = "0.6";
 export const RECOVERY_SCHEME = "amep-receipt";   // the URI scheme in the proposal's example settings
 export const RECOVERY_TEMPLATE = `${RECOVERY_SCHEME}://{invocation}`;
 
@@ -80,7 +80,7 @@ const recording = new AsyncLocalStorage();
 
 /**
  * Called by a tool to report an effect it actually executed, as it executes it. The statement counts these
- * (`effect_count`); revision 0.5 carries only the count, so the arguments (any description of the effect, for
+ * (`effect_count`); revision 0.6 carries only the count, so the arguments (any description of the effect, for
  * example `recordEffect("tickets.update", "tickets/4821")`) are kept for the call but not signed. Outside a call that
  * asked for a statement it does nothing.
  */
@@ -267,14 +267,14 @@ export function callStatements({ observerKey, observedBy, keysUrl, receiptRecove
           }
           const direct = newCall(tool, readOnly(tool));
           const entry = { sameArgs };
-          // `recordedAt`: when the task's handle came back, the time a repeat's creation-time snapshot reports.
+          // `recordedAt`: when the task's handle came back, the time a repeat's creation-time handle reports.
           const response = entry.response = Promise.resolve(recording.run(direct, () => next(request, requestCtx)))
             .then(r => { entry.recordedAt = new Date().toISOString(); return r; });
           accepted.set(invocationId, entry);   // set before awaiting, so concurrent repeats wait for it
           let result;
           try { result = await response; } catch (e) { accepted.delete(invocationId); throw e; }
-          const taskId = result?.task?.taskId;
-          if (typeof taskId === "string") {
+          const taskId = taskIdOf(result);
+          if (taskId !== undefined) {
             pending.set(taskId, { invocationId, binding, tool, readOnly: readOnly(tool) });
             return result;   // the response that creates a task carries no statement
           }
@@ -308,13 +308,16 @@ export function defaultTaskPrincipal(requestCtx) {
   return typeof subject === "string" || typeof subject === "number" ? JSON.stringify([authInfo.clientId, subject]) : authInfo.clientId;
 }
 
-/** The `_meta` member that names the state a repeat's answer reports: `{ status, as_of }`. */
-export const SNAPSHOT_KEY = "io.modelcontextprotocol/snapshot";
+/**
+ * The `_meta` member that marks the answer to a repeat of an accepted invocation id as a replay, and names the state
+ * it reports: `{ replayed: true, status, as_of }` (proposal, Composition with Tasks, item 6).
+ */
+export const REPLAY_KEY = "io.modelcontextprotocol/invocation-replay";
 
 /**
- * The task handle a repeat of an accepted invocation id returns (proposal, Composition with Tasks, item 5), naming the
- * state it reports in `_meta[SNAPSHOT_KEY]`: `{ status, as_of }`, where `as_of` is when that status was read, so
- * "working when the task was created" is never read as "working now". Without a task store this is the handle from
+ * The task handle a repeat of an accepted invocation id returns (proposal, Composition with Tasks, items 5 and 6),
+ * marked as a replay in `_meta[REPLAY_KEY]`: `{ replayed: true, status, as_of }`, where `as_of` is when that status
+ * was read, so "working when the task was created" is never read as "working now". Without a task store this is the handle from
  * creation time, and `as_of` is `recordedAt`, when the server recorded it; the client learns the current status with
  * `tasks/get`. With one, the handle takes the task's current `status`, `statusMessage` and `lastUpdatedAt` from
  * `taskStore.get(taskId, access)`, and `as_of` is the time of that read. A task the store doesn't return (unknown,
@@ -325,15 +328,15 @@ export async function currentTaskHandle(handle, { taskStore, access, recordedAt,
   const taskId = taskIdOf(handle);
   if (taskId === undefined) return handle;
   const nested = handle.resultType !== "task";
-  const named = (h, status, asOf) => ({ ...h, _meta: { ...(h._meta ?? {}), [SNAPSHOT_KEY]: { status, as_of: asOf } } });
-  const snapshot = () => {
+  const named = (h, status, asOf) => ({ ...h, _meta: { ...(h._meta ?? {}), [REPLAY_KEY]: { replayed: true, status, as_of: asOf } } });
+  const asRecorded = () => {
     const t = nested ? handle.task : handle;
     return named(handle, t.status, recordedAt ?? t.lastUpdatedAt ?? t.createdAt);
   };
-  if (!taskStore) return snapshot();
+  if (!taskStore) return asRecorded();
   let task;
-  try { task = await taskStore.get(taskId, access); } catch { return snapshot(); }
-  if (!task || typeof task.status !== "string" || (task.taskId !== undefined && task.taskId !== taskId)) return snapshot();
+  try { task = await taskStore.get(taskId, access); } catch { return asRecorded(); }
+  if (!task || typeof task.status !== "string" || (task.taskId !== undefined && task.taskId !== taskId)) return asRecorded();
   const asOf = now();
   const refresh = old => {
     const { statusMessage: _, ...rest } = old;
@@ -383,7 +386,7 @@ export function statementSettings(client) {
 }
 
 /**
- * Discovery and filtering: true when a connected server advertises revision 0.5 with an HTTPS key set. Clients stay
+ * Discovery and filtering: true when a connected server advertises revision 0.6 with an HTTPS key set. Clients stay
  * strict: a remote server must not be able to point a client at its own localhost. A server that advertises a
  * revision this client doesn't know is treated as not supporting the extension.
  */

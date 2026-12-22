@@ -1,4 +1,4 @@
-// The extension's key set (revision 0.5, "Key Set"): a JWK Set (RFC 7517 section 5) in which each key carries `kid`
+// The extension's key set (revision 0.6, "Key Set"): a JWK Set (RFC 7517 section 5) in which each key carries `kid`
 // and `alg`, plus three members the extension adds: `roles`, `nbf`/`exp` and `revoked`. Ed25519 keys are OKP keys
 // on the Ed25519 curve (RFC 8037), with `x` in base64url. In memory, a key set is indexed by `kid` and keeps `x` in
 // hex, the form SigningKey.publicEntry() returns and verifySignature() takes; converting is a re-encoding.

@@ -159,7 +159,7 @@ describe("checking a statement, steps 1, 2 and 4", () => {
   test("2. other arguments", () => {
     assert.equal(check(statement(observer, { args: { ticket_id: "4822", status: "closed" } }), keys).step, 2);
   });
-  test("4. what it says: a signed statement with a disposition revision 0.5 doesn't define is not evidence", () => {
+  test("4. what it says: a signed statement with a disposition revision 0.6 doesn't define is not evidence", () => {
     const st = observer.sign({ ...body(), disposition: "outcome_unknown", effect_count: 0 });
     assert.equal(check(st, keys).reason, "unknown disposition outcome_unknown");
     const neg = observer.sign({ ...body(), effect_count: -1 });
@@ -167,7 +167,7 @@ describe("checking a statement, steps 1, 2 and 4", () => {
     const ne = observer.sign({ ...body(), disposition: "not_executed", effect_count: 2 });
     assert.equal(check(ne, keys).reason, "not_executed with a non-zero effect_count");
   });
-  test("the body builder refuses what a 0.5 server may not sign", () => {
+  test("the body builder refuses what a 0.6 server may not sign", () => {
     assert.throws(() => body({ disposition: "outcome_unknown" }), /disposition/);
     assert.throws(() => body({ disposition: "not_executed", count: 1 }), /no effects/);
     assert.throws(() => body({ count: -1 }), /non-negative/);

@@ -7,7 +7,16 @@
 //   not_executed          refuse before executing anything (throws NotExecuted)
 //   failed_after_effects  execute `effects` effects (default 1), then return a tool error
 //   unknown               return a tool error with nothing recorded, so the outcome is unknown and no statement is signed
+//   no_basis              return a normal result with nothing recorded and no affirmation: the server doesn't know
+//                         whether the call had effects, so no statement is signed (proposal, requirement 4)
 // The effects are counted, not real.
+//
+// For "Composition with Tasks" it also has `call_statements_conformance_task`, taking `{ run, ms }`: called with
+// `params.task`, it creates a task that executes one effect and completes after `ms` milliseconds (default 20), and
+// answers with the task handle (`{ task: { taskId, status, ... } }`). Each run of its handler is counted under `run`, and
+// `call_statements_conformance_task_runs`, taking `{ run }`, answers `{"run": ..., "runs": n}` as text, so a repeat that
+// executed again is visible. The fixture keeps the tasks in memory and passes them to the extension as its task store,
+// so the answer to a repeat reports the task's current status.
 //
 // It serves on localhost over plain HTTP. The proposal types the key set URL as HTTPS; the extension accepts plain
 // HTTP to a loopback host on the server side only, as OAuth does for loopback redirect URIs (RFC 8252 section 7.3),
@@ -32,19 +41,26 @@ import { NotExecuted, callStatements, recordEffect, recordNoEffect } from "./ext
 import { jwkSet, toJwk } from "./keys.mjs";
 
 export const FIXTURE_TOOL = "call_statements_conformance_fixture";
+export const FIXTURE_TASK_TOOL = "call_statements_conformance_task";
+export const FIXTURE_TASK_RUNS_TOOL = "call_statements_conformance_task_runs";
 export const KEYS_PATH = "/.well-known/call-statement-keys.json";
 
 /** The MCP server factory, the shared extension instance and the published JWK Set. */
 export function conformanceFixture({ origin, observerKey = SigningKey.generate("fixture-observer-1", ["observer"]) }) {
   const now = Math.floor(Date.now() / 1000);
-  const evidence = callStatements({ observerKey, observedBy: "server:call-statements-fixture", keysUrl: `${origin}${KEYS_PATH}` });
+  // The fixture's tasks, by id: what a task store would return for them.
+  const tasks = new Map();
+  const runs = new Map();
+  const taskStore = { get: async taskId => tasks.get(taskId) };
+  const evidence = callStatements({ observerKey, observedBy: "server:call-statements-fixture", keysUrl: `${origin}${KEYS_PATH}`,
+    taskStore });
   const jwks = jwkSet(toJwk(observerKey, { nbf: now - 60, exp: now + 7 * 86400, revoked: false }));
   const factory = () => {
     const mcp = new McpServer({ name: "call-statements-fixture", version: "0.1.0" }, { extensions: [evidence] });
     mcp.registerTool(FIXTURE_TOOL, {
       description: "Conformance fixture: performs the outcome it is asked for, with counted effects.",
       inputSchema: z.object({
-        outcome: z.enum(["completed", "not_executed", "failed_after_effects", "unknown"]).optional(),
+        outcome: z.enum(["completed", "not_executed", "failed_after_effects", "unknown", "no_basis"]).optional(),
         effects: z.number().int().min(0).max(100).optional(),
       }),
     }, async ({ outcome = "completed", effects }) => {
@@ -58,12 +74,36 @@ export function conformanceFixture({ origin, observerKey = SigningKey.generate("
           return { isError: true, content: [{ type: "text", text: `failed after ${n} effect(s)` }] };
         case "unknown":
           return { isError: true, content: [{ type: "text", text: "downstream system crashed; outcome unknown" }] };
+        case "no_basis":
+          // Succeeds without recording effects or affirming it had none: nothing tells the server it had no effects.
+          return { content: [{ type: "text", text: "done; effects not recorded" }] };
         default:
           act();
           if (n === 0) recordNoEffect();   // the fixture knows it executed nothing: completed with 0
           return { content: [{ type: "text", text: `completed with ${n} effect(s)` }] };
       }
     });
+    mcp.registerTool(FIXTURE_TASK_TOOL, {
+      description: "Conformance fixture: creates a task that executes one counted effect and completes.",
+      inputSchema: z.object({ run: z.string().max(256).optional(), ms: z.number().int().min(0).max(5000).optional() }),
+    }, async ({ run = "", ms = 20 }) => {
+      runs.set(run, (runs.get(run) ?? 0) + 1);
+      const at = new Date().toISOString();
+      const task = { taskId: `fixture-task-${randomUUID()}`, status: "working", createdAt: at, lastUpdatedAt: at, ttl: 60000 };
+      tasks.set(task.taskId, { ...task });
+      setTimeout(async () => {
+        await evidence.runTask(task.taskId, async () => {
+          recordEffect("fixture.task", `fixture:task/${task.taskId}`, "write_local");
+          return { content: [{ type: "text", text: "task completed with 1 effect" }] };
+        });
+        tasks.set(task.taskId, { ...task, status: "completed", lastUpdatedAt: new Date().toISOString() });
+      }, ms);
+      return { task, content: [] };
+    });
+    mcp.registerTool(FIXTURE_TASK_RUNS_TOOL, {
+      description: "Conformance fixture: how many times the task tool's handler ran for one run key.",
+      inputSchema: z.object({ run: z.string().max(256).optional() }),
+    }, async ({ run = "" }) => ({ content: [{ type: "text", text: JSON.stringify({ run, runs: runs.get(run) ?? 0 }) }] }));
     return mcp;
   };
   return { factory, evidence, jwks };

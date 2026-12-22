@@ -7,7 +7,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { SigningKey, verifySignature } from "../src/statement.mjs";
 import { callStatements, recordEffect, recordNoEffect, NotExecuted, EXTENSION_ID, INVOCATION_ID_KEY, CALL_STATEMENT_KEY, REVISION, newInvocationId,
-  currentTaskHandle, taskIdOf, SNAPSHOT_KEY }
+  currentTaskHandle, taskIdOf, REPLAY_KEY }
   from "../src/extension.mjs";
 
 function harness({ taskStore } = {}) {
@@ -152,10 +152,11 @@ test("a repeat after completion returns the creation-time handle, and names it, 
   await h.ext.runTask(first.task.taskId, async () => { recordEffect("tickets.update", "tickets/4821"); return { content: [] }; });
   const again = await h.call(id, { ticket_id: "4821" });
   assert.equal(again.task.taskId, first.task.taskId);
-  assert.equal(again.task.status, "working", "the snapshot from creation: the client learns the current status with tasks/get");
-  assert.equal(again._meta[SNAPSHOT_KEY].status, "working");
-  assert.ok(Date.parse(again._meta[SNAPSHOT_KEY].as_of) <= Date.now(), "as_of: when the server recorded the creation-time handle");
-  assert.equal(first._meta?.[SNAPSHOT_KEY], undefined);
+  assert.equal(again.task.status, "working", "the handle from creation: the client learns the current status with tasks/get");
+  assert.equal(again._meta[REPLAY_KEY].replayed, true, "the answer to a repeat is marked as a replay");
+  assert.equal(again._meta[REPLAY_KEY].status, "working");
+  assert.ok(Date.parse(again._meta[REPLAY_KEY].as_of) <= Date.now(), "as_of: when the server recorded the creation-time handle");
+  assert.equal(first._meta?.[REPLAY_KEY], undefined);
   assert.equal(h.created(), 1);
 });
 
@@ -177,18 +178,20 @@ test("a repeat after completion returns status completed when the task store is 
   assert.equal(again.task.lastUpdatedAt, "2026-12-12T00:00:05Z");
   assert.equal(again.task.createdAt, first.task.createdAt);
   assert.equal(again._meta?.[CALL_STATEMENT_KEY], undefined, "a task handle is never signed");
-  assert.equal(again._meta[SNAPSHOT_KEY].status, "completed", "the answer names the state it reports");
+  assert.deepEqual(Object.keys(again._meta[REPLAY_KEY]).sort(), ["as_of", "replayed", "status"]);
+  assert.equal(again._meta[REPLAY_KEY].status, "completed", "the answer names the state it reports");
+  assert.equal(again._meta[REPLAY_KEY].status, again.task.status, "and the handle's own status says the same");
   assert.deepEqual(lookups.at(-1), { taskId: first.task.taskId, access: { principal: undefined } });
   assert.equal(h.created(), 1);
 });
 
 test("currentTaskHandle keeps the creation-time handle, named, when the store doesn't return the task", async () => {
   const nested = { task: { taskId: "t-1", status: "working", createdAt: "x", ttl: 1 } };
-  const snapshot = { ...nested, _meta: { [SNAPSHOT_KEY]: { status: "working", as_of: "x" } } };
-  assert.deepEqual(await currentTaskHandle(nested, { taskStore: { get: async () => undefined } }), snapshot, "as_of falls back to createdAt");
-  assert.deepEqual(await currentTaskHandle(nested, { taskStore: { get: async () => { throw new Error("down"); } } }), snapshot);
+  const recorded = { ...nested, _meta: { [REPLAY_KEY]: { replayed: true, status: "working", as_of: "x" } } };
+  assert.deepEqual(await currentTaskHandle(nested, { taskStore: { get: async () => undefined } }), recorded, "as_of falls back to createdAt");
+  assert.deepEqual(await currentTaskHandle(nested, { taskStore: { get: async () => { throw new Error("down"); } } }), recorded);
   const flat = { resultType: "task", taskId: "t-3", status: "working", statusMessage: "starting", createdAt: "x", lastUpdatedAt: "x", ttlMs: null };
   assert.equal(taskIdOf(flat), "t-3");
   assert.deepEqual(await currentTaskHandle(flat, { taskStore: { get: async () => ({ taskId: "t-3", status: "failed", lastUpdatedAt: "y" }) }, now: () => "n" }),
-    { resultType: "task", taskId: "t-3", status: "failed", createdAt: "x", lastUpdatedAt: "y", ttlMs: null, _meta: { [SNAPSHOT_KEY]: { status: "failed", as_of: "n" } } });
+    { resultType: "task", taskId: "t-3", status: "failed", createdAt: "x", lastUpdatedAt: "y", ttlMs: null, _meta: { [REPLAY_KEY]: { replayed: true, status: "failed", as_of: "n" } } });
 });

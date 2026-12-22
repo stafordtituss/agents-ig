@@ -1,4 +1,4 @@
-// The call statement itself (revision 0.5, "Result Metadata: The Call Statement"): its body, the arguments digest,
+// The call statement itself (revision 0.6, "Result Metadata: The Call Statement"): its body, the arguments digest,
 // and the Ed25519 signature over its domain-separated JCS form. Self-contained: node:crypto and nothing else.
 //
 // These are byte-for-byte the same as the statements the first implementation produced (stafordtituss/amep,
@@ -155,7 +155,7 @@ export function parseStrict(text) {
 
 // ---- the statement ----
 
-/** The dispositions a revision 0.5 server may sign. */
+/** The dispositions a revision 0.6 server may sign. */
 export const DISPOSITIONS = ["completed", "not_executed", "failed_after_effects"];
 
 /**

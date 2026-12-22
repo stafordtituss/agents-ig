@@ -1,4 +1,4 @@
-// The client half of `io.modelcontextprotocol/call-statements` (revision 0.5): fetching a server's key set, checking a
+// The client half of `io.modelcontextprotocol/call-statements` (revision 0.6): fetching a server's key set, checking a
 // statement in the proposal's four steps ("Checking a Statement"), and a small client wrapper that sends a fresh
 // invocation id with each call, checks the statement that comes back, and recovers it with resources/read when the
 // response is lost.

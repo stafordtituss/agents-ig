@@ -1,6 +1,6 @@
 # call-statements (TypeScript)
 
-Reference implementation of the MCP extension `io.modelcontextprotocol/call-statements`, **revision 0.5**, proposed in [modelcontextprotocol/agents-ig#31](https://github.com/modelcontextprotocol/agents-ig/pull/31). It runs on the MCP TypeScript SDK's extension API (`{ id, setup(ctx) }`, typescript-sdk#2820), which ships in `@modelcontextprotocol/server` and `@modelcontextprotocol/client` **2.5.0**.
+Reference implementation of the MCP extension `io.modelcontextprotocol/call-statements`, **revision 0.6**, proposed in [modelcontextprotocol/agents-ig#31](https://github.com/modelcontextprotocol/agents-ig/pull/31). It runs on the MCP TypeScript SDK's extension API (`{ id, setup(ctx) }`, typescript-sdk#2820), which ships in `@modelcontextprotocol/server` and `@modelcontextprotocol/client` **2.5.0**.
 
 For each tool call a client opts in for, a server that installs the extension signs one **call statement**:
 - whether the call ran: `completed`, `not_executed` or `failed_after_effects`;
@@ -39,8 +39,8 @@ npm test
 | Extension | `io.modelcontextprotocol/call-statements` |
 | Request `_meta` | `io.modelcontextprotocol/invocation-id` |
 | Result `_meta` | `io.modelcontextprotocol/call-statement` |
-| Server settings | `{ "revision": "0.5", "receiptRecovery": "amep-receipt://{invocation}", "keys": "https://…" }`, `receiptRecovery` optional |
-| Client settings | `{ "revision": "0.5", "wantsReceipts": true }` |
+| Server settings | `{ "revision": "0.6", "receiptRecovery": "amep-receipt://{invocation}", "keys": "https://…" }`, `receiptRecovery` optional |
+| Client settings | `{ "revision": "0.6", "wantsReceipts": true }` |
 
 - **Protocol `2026-07-28` and later:** the server advertises its settings in `server/discover`. The client sends its settings on each request, in `_meta["io.modelcontextprotocol/clientCapabilities"]`, and those are authoritative for that request.
 - **Protocol `2025-11-25` and earlier:** both sides use `capabilities.extensions` in `initialize`. Served statelessly over HTTP, a 2025-era client gets no statements, because no session holds its `initialize` capabilities (`test/stateless.test.mjs`).
@@ -111,7 +111,7 @@ const final = await statements.runTask(taskId, async () => {
 
 A thrown `NotExecuted` ends the task as `not_executed`. Any other throw ends it with no statement.
 
-A repeat of an accepted invocation id returns the task handle, never the result. Without a task store, that's the handle from creation time, so its `status` can be stale: a repeat after the task completed still says `working`, and the client learns the current status with `tasks/get`. Pass `taskStore` (anything with `get(taskId, { principal })`, such as SDK 2.6.0's `TaskStore`) and the repeat carries the task's current `status`, `statusMessage` and `lastUpdatedAt`. `taskPrincipal` sets the principal, by default the OAuth client id with the token subject, as the SDK's Tasks extension reads it. A task the store doesn't return, or a store that throws, leaves the creation-time handle. Either way the answer names the state it reports, in `_meta["io.modelcontextprotocol/snapshot"]` as `{ status, as_of }`: `as_of` is when the server recorded the creation-time handle, or when it read the store for this answer, so "working when created" is never read as "working now". Found by Maxim Frolov on SDK 2.6.0 (agents-ig#31); naming the state was Brandon's (Voicescape) pin.
+A repeat of an accepted invocation id returns the task handle, never the result. Without a task store, that's the handle from creation time, so its `status` can be stale: a repeat after the task completed still says `working`, and the client learns the current status with `tasks/get`. Pass `taskStore` (anything with `get(taskId, { principal })`, such as SDK 2.6.0's `TaskStore`) and the repeat carries the task's current `status`, `statusMessage` and `lastUpdatedAt`. `taskPrincipal` sets the principal, by default the OAuth client id with the token subject, as the SDK's Tasks extension reads it. A task the store doesn't return, or a store that throws, leaves the creation-time handle. Either way the answer is marked as a replay, in `_meta["io.modelcontextprotocol/invocation-replay"]` as `{ replayed: true, status, as_of }`: `status` is the status the handle reports, and `as_of` is when the server recorded the creation-time handle, or when it read the store for this answer, so "working when created" is never read as "working now". The answer that creates the task carries no marker. A client should take no status as current beyond its `as_of`, and should read a repeat's answer without the marker, from a server written before revision 0.6, as a status of unknown age. Found by Maxim Frolov on SDK 2.6.0 (agents-ig#31); naming the state was Brandon's (Voicescape) pin.
 
 ## Client
 
@@ -138,7 +138,7 @@ The signature covers `"AMEP-v0.3" 0x00 "call_statement" 0x00` followed by the RF
 
 ## Conformance
 
-The conformance scenario `sep-9997-call-statements` (9997 is a placeholder until the proposal has a SEP number) is in [modelcontextprotocol/conformance#640](https://github.com/modelcontextprotocol/conformance/pull/640). The package bundles a fixture server for it: one tool, `call_statements_conformance_fixture`, which takes `{ outcome, effects }` and does what it is told (`completed`, `not_executed`, `failed_after_effects`, or `unknown`, which signs nothing). It serves both protocol eras on `/mcp` and its JWK Set at `/.well-known/call-statement-keys.json`, over plain HTTP on localhost.
+The conformance scenario `sep-9997-call-statements` (9997 is a placeholder until the proposal has a SEP number) is in [modelcontextprotocol/conformance#640](https://github.com/modelcontextprotocol/conformance/pull/640). The package bundles a fixture server for it. Its tool `call_statements_conformance_fixture` takes `{ outcome, effects }` and does what it is told (`completed`, `not_executed`, `failed_after_effects`, `unknown`, which signs nothing, or `no_basis`, a success with nothing recorded, which signs nothing either). `call_statements_conformance_task` creates a task that executes one effect and completes, so the scenario can repeat its invocation id, and `call_statements_conformance_task_runs` says how many times its handler ran. It serves both protocol eras on `/mcp` and its JWK Set at `/.well-known/call-statement-keys.json`, over plain HTTP on localhost.
 
 ```bash
 PORT=3410 npm run fixture
@@ -154,7 +154,7 @@ node dist/index.js server --url http://localhost:3410/mcp --scenario sep-9997-ca
 node dist/index.js server --url http://localhost:3410/mcp --scenario sep-9997-call-statements --spec-version 2025-11-25 --force
 ```
 
-Both pass 27 of 27 checks. (`--force` because an extension scenario is not on the spec timeline.)
+Both pass 30 of 30 checks, including the no-statement row for `no_basis` and the two rows for a repeated task invocation. (`--force` because an extension scenario is not on the spec timeline.)
 
 ## Tests
 
@@ -162,13 +162,13 @@ Both pass 27 of 27 checks. (`--force` because an extension scenario is not on th
 npm test
 ```
 
-118 tests. They run real MCP sessions on both protocol eras (`initialize`, and `2026-07-28` with `server/discover`), over in-memory, HTTP and stdio transports, and cover:
+120 tests. They run real MCP sessions on both protocol eras (`initialize`, and `2026-07-28` with `server/discover`), over in-memory, HTTP and stdio transports, and cover:
 - the key set and each step of checking a statement, including an ML-DSA-65 statement, which is not evidence;
 - recovery, and the cases where it fails;
 - the failure window between an effect and `recordEffect`;
 - when a call with no effect recorded is signed (`readOnlyHint`, `recordNoEffect()`, a refusal, or nothing) and its `effects_basis`, and arguments holding a number outside I-JSON (`args_unbound`, `args_unbound_paths`, and a rewrite that moves a big number);
 - calls run as tasks, including a repeat after completion with and without `taskStore` (`test/tasks.test.mjs` drives the middleware directly, since the SDK runs no tasks itself);
-- the conformance fixture's four outcomes;
+- the conformance fixture's outcomes, and a repeat of its task tool's invocation id;
 - byte-identical statements with AMEP's implementation (`test/vectors.test.mjs`, and `test/cross-check.test.mjs`, which is skipped when the dev dependency `@stafordtituss/amep` isn't installed). `npm run vectors` regenerates the vectors.
 
 ## License

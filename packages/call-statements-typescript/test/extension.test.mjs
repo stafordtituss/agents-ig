@@ -1,4 +1,4 @@
-// Integration tests for the io.modelcontextprotocol/call-statements extension (revision 0.5) on the MCP TypeScript
+// Integration tests for the io.modelcontextprotocol/call-statements extension (revision 0.6) on the MCP TypeScript
 // SDK's extension API (typescript-sdk#2820).
 // Run:  npm test
 // Each test runs a real MCP session (in process, over the SDK's HTTP handler, or over stdio). Both protocol eras are
@@ -82,21 +82,21 @@ async function runUpdate({ era, wants = true, tamper = false, rewrite = false, l
 
 for (const era of ["legacy", "modern"]) {
   describe(`protocol era: ${era === "legacy" ? "2025 (initialize)" : MODERN}`, () => {
-    test("the server advertises revision 0.5, with no callStatements member, and the client can discover it", async () => {
+    test("the server advertises revision 0.6, with no callStatements member, and the client can discover it", async () => {
       const client = await connect(ticketServer().factory, { era });
-      assert.deepEqual(statementSettings(client), { revision: "0.5", receiptRecovery: "amep-receipt://{invocation}", keys: KEYS_URL });
+      assert.deepEqual(statementSettings(client), { revision: "0.6", receiptRecovery: "amep-receipt://{invocation}", keys: KEYS_URL });
       assert.equal(supportsStatements(client), true);
       await client.close();
     });
 
     test("receiptRecovery is optional: a server can leave it out", async () => {
       const client = await connect(ticketServer({ receiptRecovery: false }).factory, { era });
-      assert.deepEqual(statementSettings(client), { revision: "0.5", keys: KEYS_URL });
+      assert.deepEqual(statementSettings(client), { revision: "0.6", keys: KEYS_URL });
       assert.equal(supportsStatements(client), true);
       await client.close();
     });
 
-    test("an honest server: one signed statement under the 0.5 key, checked in four steps, content unchanged", async () => {
+    test("an honest server: one signed statement under the 0.6 key, checked in four steps, content unchanged", async () => {
       const { gw, result, id } = await runUpdate({ era });
       assert.equal(result.content[0].text, "ticket 4821 is now closed");
       // the statement is the only member this extension adds (the 2026-07-28 SDK adds its own serverInfo)
@@ -210,7 +210,7 @@ for (const era of ["legacy", "modern"]) {
   });
 }
 
-test("the client advertises revision 0.5 per request in the 2026-07-28 era (clientCapabilities in _meta)", async () => {
+test("the client advertises revision 0.6 per request in the 2026-07-28 era (clientCapabilities in _meta)", async () => {
   let seen;
   const handler = createMcpHandler(ticketServer().factory);
   const transport = new StreamableHTTPClientTransport(new URL("http://tickets.test/mcp"), {

@@ -1,4 +1,4 @@
-// io.modelcontextprotocol/call-statements (revision 0.5): server and client extension, statement checking, key set.
+// io.modelcontextprotocol/call-statements (revision 0.6): server and client extension, statement checking, key set.
 export * from "./extension.mjs";
 export * from "./client.mjs";
 export * from "./keys.mjs";
